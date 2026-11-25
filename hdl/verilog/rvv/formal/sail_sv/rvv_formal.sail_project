@@ -1,0 +1,12 @@
+// Sail module for the RvvCore refinement proof (../sail_equivalence_plan.md).
+// gen_sail_sv.sh appends it to a copy of the model's riscv.sail_project (in
+// the model directory, so the paths are relative to it).  It depends only on
+// the vector and Zvt instruction modules of the pinned sail-riscv model, so
+// the SystemVerilog backend translates those and their dependencies rather
+// than the whole model.
+rvv_formal {
+  requires prelude, core, exceptions, sys, V_instructions, Zvt_instructions
+
+  files
+    ../../../sail_sv/exec_one.sail,
+}

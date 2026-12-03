@@ -1,0 +1,1509 @@
+--- a/sail_plugin_sv.ml
++++ b/sail_plugin_sv.ml
+@@ -116,6 +116,11 @@
+ let opt_int_specialize = ref None
+ 
+ let opt_disable_optimizations = ref false
++let opt_dce = ref false
++let opt_unroll = ref 64
++let opt_skip = ref []
++let opt_report_sizes = ref false
++let opt_report_only = ref false
+ 
+ let verilog_options =
+   [
+@@ -197,6 +202,16 @@
+     (Flag.create ~prefix:["sv"] "no_packed", Arg.Set opt_no_packed, "don't emit packed datastructures");
+     (Flag.create ~prefix:["sv"] "no_assertions", Arg.Set opt_no_assertions, "ignore all Sail asserts");
+     (Flag.create ~prefix:["sv"] "never_pack_unions", Arg.Set opt_never_pack_unions, "never emit a packed union");
++    ( Flag.create ~prefix:["sv"] ~arg:"functionname" "skip",
++      Arg.String (fun f -> opt_skip := f :: !opt_skip),
++      "do not translate this function; an error if any translated function calls it"
++    );
++    ( Flag.create ~prefix:["sv"] ~arg:"n" "unroll",
++      Arg.Int (fun n -> opt_unroll := n),
++      "unroll loops whose bounds are not constants n times (default 64)"
++    );
++    (Flag.create ~prefix:["sv"] "report_sizes", Arg.Set opt_report_sizes, "report Jib size per function and phase times");
++    (Flag.create ~prefix:["sv"] "report_only", Arg.Set opt_report_only, "stop after the size and recursion report");
+     ( Flag.create ~prefix:["sv"] ~arg:"functionname" "unreachable",
+       Arg.String (fun fn -> opt_unreachable := fn :: !opt_unreachable),
+       "Mark function as unreachable."
+@@ -227,6 +242,10 @@
+       Arg.Set opt_disable_optimizations,
+       "disable SystemVerilog specific optimizations"
+     );
++    ( Flag.create ~prefix:["sv"] "dce",
++      Arg.Set opt_dce,
++      "remove dead code from each module as it is generated (linear time)"
++    );
+     ( Flag.create ~prefix:["sv"] ~arg:"set" "dpi",
+       Arg.String (fun s -> opt_dpi_sets := StringSet.add s !opt_dpi_sets),
+       "Use SystemVerilog DPI-C for a set of primitives (e.g. memory)"
+@@ -372,7 +391,7 @@
+ 
+   let optimize_anf _ aexp = aexp
+ 
+-  let unroll_loops = Some 64
++  let unroll_loops = Some !opt_unroll
+   let specialize_calls = false
+   let make_call_precise ctx id _ _ = C.make_call_precise ctx id
+   let ignore_64 = true
+@@ -473,6 +492,107 @@
+   Util.close_output_with_check file_info
+    *)
+ 
++
++(* Jib_compile unrolls a loop by copying the once-compiled body for every
++   iteration, labels included, so an unrolled loop whose body contains a match
++   (finish_match_N, case_N) defines the same label once per iteration.  The
++   SSA control-flow graph then sends jumps to the wrong copy and fails with
++   "control flow graph is not acyclic".  Each copy is self-contained, so give
++   every label a fresh name and resolve each jump to the nearest definition in
++   its own instruction list or an enclosing one. *)
++let uniquify_labels body =
++  let counter = ref 0 in
++  let rec go env instrs =
++    let here = List.filter_map (function I_aux (I_label l, _) -> Some l | _ -> None) instrs in
++    if List.length (List.sort_uniq String.compare here) <> List.length here then
++      raise (Reporting.err_general Parse_ast.Unknown "uniquify_labels: label defined twice in one instruction list");
++    let env =
++      List.fold_left
++        (fun env l ->
++          incr counter;
++          Util.StringMap.add l (l ^ "_u" ^ string_of_int !counter) env
++        )
++        env here
++    in
++    let rn l = match Util.StringMap.find_opt l env with Some l' -> l' | None -> l in
++    List.map
++      (fun (I_aux (i, a)) ->
++        let i =
++          match i with
++          | I_label l -> I_label (rn l)
++          | I_goto l -> I_goto (rn l)
++          | I_jump (c, l) -> I_jump (c, rn l)
++          | I_block is -> I_block (go env is)
++          | I_try_block is -> I_try_block (go env is)
++          | I_if (c, t, e) -> I_if (c, go env t, go env e)
++          | i -> i
++        in
++        I_aux (i, a)
++      )
++      instrs
++  in
++  go Util.StringMap.empty body
++
++
++(* Smt_gen implements signed on a bitvector of unknown length (CT_lbits) only
++   into an arbitrary-precision integer (CT_lint), not into a fixed-width one,
++   and stops with "Todo: signed".  Elements of the fixed-length vectors in the
++   V model are bits('sew) with SEW known only at run time, so their signed()
++   calls hit that.  Compute into a CT_lint temporary and copy it to the
++   destination, which uses the backend's own CT_lint to CT_fint conversion. *)
++let split_lbits_signed body =
++  let counter = ref 0 in
++  let rec go instrs =
++    List.concat_map
++      (fun (I_aux (i, ((_, l) as a))) ->
++        match i with
++        | I_funcall (CR_one clexp, extern, (f, []), [arg])
++          when (string_of_id f = "sail_signed" || string_of_id f = "signed")
++               && cval_ctyp arg = CT_lbits
++               && (match clexp_ctyp clexp with CT_fint _ -> true | _ -> false) ->
++            incr counter;
++            let tmp = name (mk_id ("signed_lbits#" ^ string_of_int !counter)) in
++            [
++              I_aux (I_decl (CT_lint, tmp), a);
++              I_aux (I_funcall (CR_one (CL_id (tmp, CT_lint)), extern, (f, []), [arg]), a);
++              I_aux (I_copy (clexp, V_id (tmp, CT_lint)), a);
++            ]
++        (* Likewise sign_extend from CT_lbits into a fixed width, which
++           integer specialization creates (only the result width known):
++           extend into a CT_lbits temporary and copy that. *)
++        | I_funcall (CR_one clexp, extern, (f, []), [arg; len])
++          when (string_of_id f = "sail_sign_extend" || string_of_id f = "sign_extend")
++               && cval_ctyp arg = CT_lbits
++               && (match clexp_ctyp clexp with CT_fbits _ -> true | _ -> false) ->
++            incr counter;
++            let tmp = name (mk_id ("sign_extend_lbits#" ^ string_of_int !counter)) in
++            [
++              I_aux (I_decl (CT_lbits, tmp), a);
++              I_aux (I_funcall (CR_one (CL_id (tmp, CT_lbits)), extern, (f, []), [arg; len]), a);
++              I_aux (I_copy (clexp, V_id (tmp, CT_lbits)), a);
++            ]
++        (* And the converse, from a fixed width into CT_lbits: copy the
++           argument into a CT_lbits temporary first. *)
++        | I_funcall (CR_one clexp, extern, (f, []), [arg; len])
++          when (string_of_id f = "sail_sign_extend" || string_of_id f = "sign_extend")
++               && (match cval_ctyp arg with CT_fbits _ -> true | _ -> false)
++               && clexp_ctyp clexp = CT_lbits ->
++            incr counter;
++            let tmp = name (mk_id ("sign_extend_arg#" ^ string_of_int !counter)) in
++            [
++              I_aux (I_decl (CT_lbits, tmp), a);
++              I_aux (I_copy (CL_id (tmp, CT_lbits), arg), a);
++              I_aux (I_funcall (CR_one clexp, extern, (f, []), [V_id (tmp, CT_lbits); len]), a);
++            ]
++        | I_block is -> [I_aux (I_block (go is), a)]
++        | I_try_block is -> [I_aux (I_try_block (go is), a)]
++        | I_if (c, t, e) -> [I_aux (I_if (c, go t, go e), a)]
++        | _ -> [I_aux (i, a)]
++      )
++      instrs
++  in
++  go body
++
+ let verilog_target out_opt { ast; effect_info; env; default_sail_dir; _ } =
+   let module SV = Jib_sv.Make (struct
+     let recursion_depth = !opt_recursion_depth
+@@ -503,14 +623,135 @@
+   let ast, env, effect_info =
+     let open Specialize in
+     match !opt_int_specialize with
+-    | Some num_passes -> specialize_passes num_passes int_specialization env ast effect_info
++    | Some num_passes ->
++        (* DROP-MEASURES: termination measures are only for theorem-prover
++           backends, and specialization removes the functions some of them
++           name ("Function virtual_memory_supported not found"). *)
++        let ast =
++          {
++            ast with
++            defs =
++              List.filter
++                (function DEF_aux ((DEF_measure _ | DEF_loop_measures _), _) -> false | _ -> true)
++                ast.defs;
++          }
++        in
++        let ast, env, effect_info = specialize_passes num_passes int_specialization env ast effect_info in
++        (* SPECIALIZED-WIRES: --sv-fun2wires f also applies to f's specialized
++           copies, named "<instantiation>#f". *)
++        IdSet.iter
++          (fun id ->
++            let s = string_of_id id in
++            match String.rindex_opt s '#' with
++            | Some i -> (
++                let base = String.sub s (i + 1) (String.length s - i - 1) in
++                match List.assoc_opt base !opt_fun_to_wires with
++                | Some slots -> opt_fun_to_wires := (s, slots) :: !opt_fun_to_wires
++                | None -> ()
++              )
++            | None -> ()
++          )
++          (val_spec_ids ast.defs);
++        (ast, env, effect_info)
+     | None -> (ast, env, effect_info)
+   in
+ 
++  let t0 = Unix.gettimeofday () in
++  let phase name =
++    if !opt_report_sizes then (
++      prerr_endline (Printf.sprintf "[sv-report] %s done at %.1fs" name (Unix.gettimeofday () -. t0));
++      flush stderr
++    )
++  in
+   let cdefs, ctx = jib_of_ast SV.make_call_precise env ast effect_info in
+-
++  phase "jib_of_ast";
++  if !opt_report_sizes then (
++    let rec size_depth (I_aux (instr, _)) =
++      match instr with
++      | I_if (_, a, b) ->
++          let sa, da = list_sd a and sb, db = list_sd b in
++          (1 + sa + sb, 1 + max da db)
++      | I_block is | I_try_block is ->
++          let s, d = list_sd is in
++          (1 + s, 1 + d)
++      | _ -> (1, 1)
++    and list_sd is =
++      List.fold_left (fun (s, d) i -> let s', d' = size_depth i in (s + s', max d d')) (0, 0) is
++    in
++    let sizes =
++      List.filter_map
++        (function
++          | CDEF_aux (CDEF_fundef (id, _, _, body), _) ->
++              let s, d = list_sd body in Some (string_of_id id, s, d, List.length body)
++          | _ -> None)
++        cdefs
++    in
++    let total = List.fold_left (fun acc (_, s, _, _) -> acc + s) 0 sizes in
++    prerr_endline (Printf.sprintf "[sv-report] %d functions, %d instrs in total" (List.length sizes) total);
++    List.sort (fun (_, a, _, _) (_, b, _, _) -> compare b a) sizes
++    |> List.iteri (fun n (name, s, d, l) ->
++           if n < 60 then prerr_endline (Printf.sprintf "[sv-report] size %9d depth %6d toplen %7d  %s" s d l name));
++    flush stderr
++  );
+   let cdefs, ctx = Jib_optimize.remove_tuples cdefs ctx in
++  phase "remove_tuples";
++  if !opt_report_sizes then (
++    let module G = Jib_compile.IdGraph in
++    let comps = G.scc (Jib_compile.callgraph cdefs) |> List.filter (fun c -> List.length c > 1) in
++    prerr_endline (Printf.sprintf "[sv-report] %d mutually recursive components" (List.length comps));
++    List.iter
++      (fun c ->
++        prerr_endline
++          (Printf.sprintf "[sv-report] mutrec (%d): %s" (List.length c) (String.concat " " (List.map string_of_id c))))
++      comps;
++    flush stderr;
++    if !opt_report_only then exit 0
++  );
+   let cdefs = Jib_optimize.remove_mutrec cdefs in
++  phase "remove_mutrec";
++  let cdefs =
++    List.map
++      (function
++        | CDEF_aux (CDEF_fundef (id, ret, args, body), annot) ->
++            CDEF_aux (CDEF_fundef (id, ret, args, split_lbits_signed (uniquify_labels body)), annot)
++        | cdef -> cdef
++        )
++      cdefs
++  in
++  let cdefs =
++    if !opt_skip = [] then cdefs
++    else (
++      (* --sv-skip f also matches f's specialized copies, named "<instantiation>#f". *)
++      let skip_id id =
++        let s = string_of_id id in
++        List.mem s !opt_skip
++        ||
++        match String.rindex_opt s '#' with
++        | Some i -> List.mem (String.sub s (i + 1) (String.length s - i - 1)) !opt_skip
++        | None -> false
++      in
++      let is_skipped = function
++        | CDEF_aux ((CDEF_fundef (id, _, _, _) | CDEF_val (id, _, _, _, _)), _) -> skip_id id
++        | _ -> false
++      in
++      let kept = List.filter (fun cdef -> not (is_skipped cdef)) cdefs in
++      let graph = Jib_compile.callgraph kept in
++      List.iter
++        (fun caller ->
++          List.iter
++            (fun callee ->
++              if skip_id callee then
++                raise
++                  (Reporting.err_general Parse_ast.Unknown
++                     ("--sv-skip " ^ string_of_id callee ^ ": still called by " ^ string_of_id caller)
++                  )
++            )
++            (Jib_compile.IdGraph.children graph caller)
++        )
++        (Jib_compile.IdGraph.nodes graph);
++      kept
++    )
++  in
+   let registers = register_types cdefs in
+ 
+   let include_doc =
+@@ -535,15 +776,117 @@
+   *)
+   let spec_info = Sv_analysis.collect_spec_info ctx cdefs in
+ 
++  (* WIDE-TO-LBITS: a fixed-width bitvector converted to a runtime-width one
++     (%bv) is truncated to --sv-bits-size without any message (or crashes in
++     Smt_gen.bvpint when its length does not fit the length field).  Jib makes
++     these conversions explicit copies, so check every copy and init. *)
++  let wide_errors = ref [] in
++  let param_ctyps =
++    List.fold_left
++      (fun m -> function
++        (* Extern-backed vals are generated at the argument types, not
++           converted to their (generic) parameter types. *)
++        | CDEF_aux (CDEF_val (id, _, ctyps, _, None), _) -> Bindings.add id ctyps m
++        | _ -> m
++        )
++      Bindings.empty cdefs
++  in
++  let extern_vals =
++    List.fold_left
++      (fun m -> function CDEF_aux (CDEF_val (id, _, _, _, Some _), _) -> IdSet.add id m | _ -> m)
++      IdSet.empty cdefs
++  in
++  let check_wide_to_lbits id body =
++    let max = !opt_max_unknown_bitvector_width in
++    let check l into from =
++      match (into, from) with
++      | CT_lbits, CT_fbits n when n > max ->
++          let msg =
++            Printf.sprintf "%s: bits(%d) converted to a runtime-width bitvector, which --sv-bits-size %d would truncate"
++              (string_of_id id) n max
++          in
++          prerr_endline ("[sv-wide] " ^ Reporting.short_loc_to_string l ^ " " ^ msg);
++          wide_errors := (l, msg) :: !wide_errors
++      | _ -> ()
++    in
++    let check_extern l creturn args =
++      let ctyps = Jib_util.creturn_ctyp creturn :: List.map Jib_util.cval_ctyp args in
++      if List.mem CT_lbits ctyps then List.iter (fun c -> check l CT_lbits c) ctyps
++    in
++    List.iter
++      (Jib_util.iter_instr (function
++        | I_aux (I_copy (clexp, cval), (_, l)) -> check l (Jib_util.clexp_ctyp clexp) (Jib_util.cval_ctyp cval)
++        | I_aux (I_init (ctyp, _, Init_cval cval), (_, l)) -> check l ctyp (Jib_util.cval_ctyp cval)
++        (* Builtins convert internally too: slice(R, i, n) with R : bits(512)
++           and a runtime-width result reads R[127:0] at the default size. *)
++        | I_aux (I_funcall (creturn, Extern _, _, args), (_, l)) -> check_extern l creturn args
++        | I_aux (I_funcall (creturn, Call, (f, _), args), (_, l)) when IdSet.mem f extern_vals ->
++            check_extern l creturn args
++        (* Calls convert each argument to the callee's parameter type. *)
++        | I_aux (I_funcall (_, Call, (f, _), args), (_, l)) -> (
++            match Bindings.find_opt f param_ctyps with
++            | Some params when List.length params = List.length args ->
++                List.iter2 (fun p a -> check l p (Jib_util.cval_ctyp a)) params args
++            | _ -> ()
++          )
++        | _ -> ()
++        )
++      )
++      body
++  in
++  List.iter (function CDEF_aux (CDEF_fundef (id, _, _, body), _) -> check_wide_to_lbits id body | _ -> ()) cdefs;
++  (match List.rev !wide_errors with
++  | [] -> ()
++  | (l, msg) :: rest ->
++      raise (Reporting.err_general l (Printf.sprintf "%s (and %d more, see [sv-wide] lines)" msg (List.length rest)))
++  );
++
+   let svir, fn_ctyps =
+     List.fold_left
+       (fun (defs, fn_ctyps) cdef ->
+-        let defs', fn_ctyps = svir_cdef spec_info ctx fn_ctyps cdef in
++        let t_def = Unix.gettimeofday () in
++        (if !opt_report_sizes then
++           match cdef with
++           | CDEF_aux (CDEF_fundef (id, _, _, body), _) ->
++               let n = ref 0 in
++               List.iter (Jib_util.iter_instr (fun _ -> incr n)) body;
++               prerr_endline (Printf.sprintf "[sv-report] start %s (%d instrs)" (string_of_id id) !n);
++              (match Sys.getenv_opt "SV_DUMP_JIB" with
++              | Some f when f = string_of_id id ->
++                  let oc = open_out (f ^ ".jib") in
++                  List.iter (fun i -> output_string oc (Jib_util.string_of_instr i ^ "\n")) body;
++                  close_out oc
++              | _ -> ());
++               flush stderr
++           | _ -> ());
++        let report_slow () =
++          let dt = Unix.gettimeofday () -. t_def in
++          if !opt_report_sizes && dt > 2.0 then (
++            (match cdef with
++            | CDEF_aux (CDEF_fundef (id, _, _, _), _) ->
++                prerr_endline (Printf.sprintf "[sv-report] svir %.1fs %s" dt (string_of_id id))
++            | _ -> prerr_endline (Printf.sprintf "[sv-report] svir %.1fs (non-function)" dt));
++            flush stderr
++          )
++        in
++        let defs', fn_ctyps =
++          try
++            let defs', fn_ctyps = svir_cdef spec_info ctx fn_ctyps cdef in
++            let defs' = if !opt_dce then List.map Sv_dce.optimize_def defs' else defs' in
++            report_slow ();
++            (defs', fn_ctyps)
++          with e ->
++            (match cdef with
++            | CDEF_aux (CDEF_fundef (id, _, _, _), _) -> prerr_endline ("[sv-report] failed in " ^ string_of_id id)
++            | _ -> prerr_endline "[sv-report] failed in a non-function definition");
++            raise e
++        in
+         (List.rev defs' @ defs, fn_ctyps)
+       )
+       ([], Bindings.empty) cdefs
+   in
+   let svir = List.rev svir in
++  phase "svir_cdef";
+   let svir_types, svir = List.partition Sv_ir.is_typedef svir in
+   let library_svir = SV.Primops.get_generated_library_defs () in
+   let toplevel_svir =
+@@ -558,10 +901,11 @@
+       |> remove_unused_variables |> remove_nulls |> simplify_smt |> insert_case_expressions
+     else svir
+   in
++  phase "sv_optimizations";
+ 
++  let reg_ref_enums, reg_ref_functions = sv_register_references spec_info in
+   let doc =
+     let base = Generate_primop2.basic_defs !opt_max_unknown_bitvector_width !opt_max_unknown_integer_width in
+-    let reg_ref_enums, reg_ref_functions = sv_register_references spec_info in
+     (if !opt_no_strings then string "`define SAIL_NOSTRINGS" ^^ hardline else empty)
+     ^^ Util.fold_left_last
+          (fun last doc set ->
+@@ -570,10 +914,10 @@
+          )
+          empty (StringSet.elements !opt_dpi_sets)
+     ^^ string base ^^ string "`include \"sail_modules.sv\"" ^^ twice hardline
+-    ^^ separate_map (twice hardline) (pp_def ctx None) svir_types
+-    ^^ twice hardline ^^ reg_ref_enums ^^ reg_ref_functions
+-    ^^ separate_map (twice hardline) (pp_def ctx None) svir
+   in
++  (* Written piece by piece below rather than rendered as one document: for
++     the V model the whole document does not fit in memory. *)
++  let middle_doc = twice hardline ^^ reg_ref_enums ^^ reg_ref_functions in
+ 
+   (*
+   let reg_ref_enums, reg_ref_functions = sv_register_references cdefs in
+@@ -708,12 +1052,23 @@
+       )
+   in
+      *)
+-  let sv_output = Pretty_print_sail.Document.to_string doc in
+-
+   (* make_genlib_file (Filename.concat (Filename.dirname out) (sprintf "sail_genlib_%s.sv" (Filename.basename out))); *)
+   let file_info = Util.open_output_with_check ?directory:!opt_output_dir (out ^ ".sv") in
+-  output_string file_info.channel sv_output;
++  let emit d = output_string file_info.channel (Pretty_print_sail.Document.to_string d) in
++  let emit_defs defs =
++    List.iteri
++      (fun i def ->
++        if i > 0 then emit (twice hardline);
++        emit (pp_def ctx None def)
++      )
++      defs
++  in
++  emit doc;
++  emit_defs svir_types;
++  emit middle_doc;
++  emit_defs svir;
+   Util.close_output_with_check file_info;
++  phase "output";
+ 
+   match !opt_verilate with
+   | Verilator_compile | Verilator_run -> (
+--- a/jib_sv.ml
++++ b/jib_sv.ml
+@@ -296,6 +296,23 @@
+   let mapM = Smt_gen.mapM
+   let fmap = Smt_gen.fmap
+ 
++  (* Smt_gen cannot convert between fixed-length vectors whose element types
++     differ (for example from vector(vlen, bits('sew)), which the V model's
++     generic read_vreg returns, to vector(vlen, bits(16)) at a call with a
++     literal SEW).  Convert such vectors element by element, using the
++     ordinary element conversion, and rebuild the array as vector_init does. *)
++  let rec smt_conversion_fv ~into ~from smt =
++    match (into, from) with
++    | CT_fvector (n, e_into), CT_fvector (m, e_from) when n = m && n > 1 && not (ctyp_equal e_into e_from) ->
++        let sz = required_width (Big_int.of_int (n - 1)) - 1 in
++        let* elems =
++          mapM
++            (fun i -> smt_conversion_fv ~into:e_into ~from:e_from (Fn ("select", [smt; Smt_gen.bvint sz (Big_int.of_int i)])))
++            (List.init n Fun.id)
++        in
++        return (Fn ("Array", elems))
++    | _ -> Smt.smt_conversion ~into ~from smt
++
+   let pp_name_string =
+     let ssa_num n = if n = -1 then "" else "_" ^ string_of_int n in
+     function
+@@ -747,7 +764,7 @@
+     match return_type_opt with
+     | Some ctyp' ->
+         let temp = ngensym () in
+-        let* converted = Smt.smt_conversion ~into:ctyp ~from:ctyp' (Var temp) in
++        let* converted = smt_conversion_fv ~into:ctyp ~from:ctyp' (Var temp) in
+         return
+           (SVS_block
+              ((wrap (SVS_var (temp, ctyp', None)) :: List.map wrap updates)
+@@ -778,8 +795,8 @@
+             | Some ctyp' ->
+                 let* smt = Smt.smt_cval arg in
+                 let* converted =
+-                  if reverse then Smt.smt_conversion ~into:ctyp ~from:ctyp' smt
+-                  else Smt.smt_conversion ~into:ctyp' ~from:ctyp smt
++                  if reverse then smt_conversion_fv ~into:ctyp ~from:ctyp' smt
++                  else smt_conversion_fv ~into:ctyp' ~from:ctyp smt
+                 in
+                 return (converted, ctyp')
+           )
+@@ -798,6 +815,28 @@
+                    (Util.string_of_list ", " string_of_clexp clexps)
+                 )
+         in
++        (* SUBRANGE-LENGTH: Smt_gen's general vector_subrange case extracts
++           into a fixed width sz (the source width, or lbits_size) and then
++           converts CT_fbits sz to CT_lbits, so a runtime-width result gets
++           length sz instead of i - j + 1 (x[sew - 1 .. 0] of a bits(32) had
++           length 32).  The contents are already masked to i - j + 1 bits;
++           replace the length. *)
++        let generator args ret_ctyp =
++          match (name, args, ret_ctyp) with
++          | "vector_subrange", [_; i; j], CT_lbits ->
++              let lbits_index = required_width (Big_int.of_int Config.max_unknown_bitvector_width) in
++              let index c =
++                let* x = Smt.smt_cval c in
++                let* x = Smt.smt_conversion ~into:CT_lint ~from:(cval_ctyp c) x in
++                Smt.smt_conversion ~into:(CT_fbits lbits_index) ~from:CT_lint x
++              in
++              let* v = generator args ret_ctyp in
++              let* i' = index i in
++              let* j' = index j in
++              let len = Fn ("bvadd", [Fn ("bvsub", [i'; j']); Smt_gen.bvint lbits_index (Big_int.of_int 1)]) in
++              return (Fn ("Bits", [len; Fn ("contents", [v])]))
++          | _ -> generator args ret_ctyp
++        in
+         let* value = Smt_gen.fmap (Smt_exp.simp SimpSet.empty) (generator args (clexp_ctyp clexp)) in
+         (* We can optimize R = store(R, i x) into R[i] = x *)
+         match (clexp, value) with
+@@ -860,7 +899,7 @@
+     | I_copy (CL_void _, cval) -> return None
+     | I_copy (clexp, cval) ->
+         let* value =
+-          Smt_gen.bind (Smt.smt_cval cval) (Smt.smt_conversion ~into:(clexp_ctyp clexp) ~from:(cval_ctyp cval))
++          Smt_gen.bind (Smt.smt_cval cval) (smt_conversion_fv ~into:(clexp_ctyp clexp) ~from:(cval_ctyp cval))
+         in
+         let updates, lexp = svir_clexp l ctx clexp in
+         wrap (with_updates l updates (SVS_assign (lexp, value)))
+@@ -1074,7 +1113,7 @@
+     v
+ 
+   let smt_ssanode cfg pathconds =
+-    let open Jib_ssa in
++    let open Jib_ssa_fix in
+     function
+     | Pi _ -> return None
+     | Phi (id, ctyp, ids) -> (
+@@ -1094,7 +1133,7 @@
+       )
+ 
+   let svir_cfnode spec_info ctx pathcond =
+-    let open Jib_ssa in
++    let open Jib_ssa_fix in
+     function
+     | CF_start inits ->
+         let svir_start (id, ctyp) =
+@@ -1116,7 +1155,7 @@
+       method! vctyp _ = SkipChildren
+ 
+       method! vname name =
+-        let name, n = Jib_ssa.unssa_name name in
++        let name, n = Jib_ssa_fix.unssa_name name in
+         ssa_nums :=
+           NameMap.update name
+             (function None -> Some (IntSet.singleton n) | Some ns -> Some (IntSet.add n ns))
+@@ -1260,7 +1299,7 @@
+       method! vstatement (SVS_aux (aux, l) as no_change) =
+         match aux with
+         | SVS_var (name, ctyp, exp_opt) -> (
+-            decls := NameMap.add (fst (Jib_ssa.unssa_name name)) ctyp !decls;
++            decls := NameMap.add (fst (Jib_ssa_fix.unssa_name name)) ctyp !decls;
+             match exp_opt with
+             | Some exp -> ChangeTo (SVS_aux (SVS_assign (SVP_id name, exp), l))
+             | None -> ChangeTo (SVS_aux (SVS_skip, l))
+@@ -1290,14 +1329,36 @@
+   (* We want to be able to find the final assigned value of any
+      variable v in the SSA control flow graph, as that is the variable
+      that will be passed on to output ports if needed. *)
++  (* Same result as NameGraph.topsort, but linear: Graph.topsort rescans its
++     key list from the start for every root it visits, which is quadratic in
++     the number of variables and dominates generation time for unrolled loops. *)
++  let linear_topsort g =
++    let open Jib_ssa_fix in
++    let marked = ref NameSet.empty in
++    let temp_marked = ref NameSet.empty in
++    let list = ref [] in
++    let rec visit node =
++      if NameSet.mem node !temp_marked then raise (NameGraph.Not_a_DAG (node, g))
++      else if NameSet.mem node !marked then ()
++      else (
++        temp_marked := NameSet.add node !temp_marked;
++        List.iter visit (NameGraph.children g node);
++        marked := NameSet.add node !marked;
++        temp_marked := NameSet.remove node !temp_marked;
++        list := node :: !list
++      )
++    in
++    List.iter visit (NameGraph.nodes g);
++    !list
++
+   let get_final_names debug_attr ssa_vars cfg =
+-    let open Jib_ssa in
++    let open Jib_ssa_fix in
+     let var_graph, var_write_nodes = variable_dependencies cfg in
+     let var_names, final_names =
+-      var_graph |> NameGraph.topsort
++      var_graph |> linear_topsort
+       |> List.fold_left
+            (fun (seen, fins) ssa_name ->
+-             let name, _ = Jib_ssa.unssa_name ssa_name in
++             let name, _ = Jib_ssa_fix.unssa_name ssa_name in
+              (* After topological sorting, the first name we see in the list of variable names that exists as a write
+                 within the function is the final write. *)
+              if (not (NameSet.mem name seen)) && NameMap.mem ssa_name var_write_nodes then
+@@ -1321,7 +1382,7 @@
+       NameMap.fold
+         (fun name nums fins ->
+           if NameSet.mem name var_names then fins
+-          else NameMap.add name (Jib_ssa.ssa_name (IntSet.max_elt nums) name) fins
++          else NameMap.add name (Jib_ssa_fix.ssa_name (IntSet.max_elt nums) name) fins
+         )
+         ssa_vars final_names
+     in
+@@ -1331,7 +1392,7 @@
+     let gv_file = name ^ ".gv" in
+     prerr_endline Util.("Dumping graph: " ^ gv_file |> bold |> yellow |> clear);
+     let out_chan = open_out gv_file in
+-    Jib_ssa.make_dot out_chan cfg;
++    Jib_ssa_fix.make_dot out_chan cfg;
+     close_out out_chan
+ 
+   let debug_attr_skip_graph attr =
+@@ -1344,7 +1405,7 @@
+       )
+ 
+   let never_returns end_node cfg =
+-    let open Jib_ssa in
++    let open Jib_ssa_fix in
+     let _, preds, _ = Option.get (get_vertex cfg end_node) in
+     IntSet.for_all
+       (fun pred -> match get_vertex cfg pred with Some ((_, CF_block (_, T_exit _)), _, _) -> true | _ -> false)
+@@ -1369,13 +1430,25 @@
+     let declvars = ref NameMap.empty in
+     let ssa_vars = ref NameMap.empty in
+ 
++    (* SV_PROFILE=1: time the steps of this module (printed when over 1 s). *)
++    let prof_t = ref (Unix.gettimeofday ()) in
++    let prof step =
++      let mode = Sys.getenv_opt "SV_PROFILE" in
++      if mode = Some "1" || mode = Some "2" then (
++        let t = Unix.gettimeofday () in
++        if t -. !prof_t > 1.0 || mode = Some "2" then
++          prerr_endline (Printf.sprintf "[sv-profile] %s %s %.1fs" (string_of_sv_name name) step (t -. !prof_t));
++        prof_t := t
++      )
++    in
++
+     (* Add a statement to the always_comb block *)
+     let add_comb_statement stmt =
+       let stmt = visit_sv_statement (new register_fix_visitor spec_info ssa_vars) stmt in
+       Queue.add stmt always_comb
+     in
+ 
+-    let open Jib_ssa in
++    let open Jib_ssa_fix in
+     let _, end_node, cfg =
+       ssa
+         ~globals:(NameSet.diff spec_info.global_lets (NameSet.of_list params))
+@@ -1383,6 +1456,7 @@
+         (visit_instrs (new thread_registers ctx spec_info) body)
+     in
+ 
++    prof "ssa";
+     if never_returns end_node cfg then prerr_endline ("NEVER RETURNS: " ^ string_of_sv_name name);
+ 
+     if Option.is_some debug_attr && not (debug_attr_skip_graph debug_attr) then dump_graph (string_of_sv_name name) cfg;
+@@ -1400,6 +1474,7 @@
+         else raise (Reporting.err_general Parse_ast.Unknown msg)
+     in
+ 
++    prof "topsort";
+     let variable_locations = ref Bindings.empty in
+     List.iter
+       (iter_instr (function
+@@ -1437,6 +1512,15 @@
+                     List.concat (List.map (function Pi guards -> guards | _ -> []) ssa_elems)
+                 | None -> failwith "Predecessor node does not exist"
+               in
++              (* SHARED-PATHCONDS (jib_ssa_fix.ml): name this node's path
++                 condition so that the nodes it controls can refer to it. *)
++              let* own_pi = mapM Smt.smt_cval (get_pi n) in
++              add_comb_statement
++                (SVS_aux
++                   ( SVS_var (Jib_ssa_fix.pathcond_name n, CT_bool, Some (Smt_exp.simp SimpSet.empty (smt_conj own_pi))),
++                     Parse_ast.Unknown
++                   )
++                );
+               let pis = List.map (Option.map get_pi) preds in
+               let* pathconds =
+                 mapM
+@@ -1483,7 +1567,9 @@
+       |> fun m -> Smt_gen.run m Parse_ast.Unknown ctx
+     in
+ 
++    prof "always_comb";
+     let final_names = get_final_names debug_attr !ssa_vars cfg in
++    prof "final_names";
+ 
+     (* Create the always_comb definition, lifting/hoisting the module instantations out of the block *)
+     let module_instantiations = Queue.create () in
+@@ -1524,12 +1610,12 @@
+     (* Create the input and output ports *)
+     let input_ports : sv_module_port list =
+       List.map2
+-        (fun name ctyp -> { name = Jib_ssa.ssa_name 0 name; external_name = string_of_name name; typ = ctyp })
++        (fun name ctyp -> { name = Jib_ssa_fix.ssa_name 0 name; external_name = string_of_name name; typ = ctyp })
+         params param_ctyps
+       @ List.map
+           (fun id ->
+             {
+-              name = Jib_ssa.ssa_name 0 id;
++              name = Jib_ssa_fix.ssa_name 0 id;
+               external_name =
+                 (match id with Name (id, _) -> string_of_id (prepend_id "in_" id) | _ -> string_of_name id);
+               typ = fst (NameMap.find id spec_info.registers);
+@@ -1554,8 +1640,17 @@
+     in
+ 
+     let register_passthroughs = Queue.create () in
++    (* FOOTPRINT-PASSTHROUGH: the footprint can list a register write the
++       body no longer contains (a call removed as dead after specialization,
++       e.g. behind a disabled extension); with no SSA name in the body the
++       register is never assigned here, so it passes through like a final
++       name Name (id, 0). *)
+     let output_register name =
+-      match NameMap.find name final_names with
++      let final = match NameMap.find_opt name final_names with
++        | Some n -> n
++        | None -> (match name with Name (id, _) -> Name (id, 0) | n -> raise Not_found)
++      in
++      match final with
+       | Name (id, 0) ->
+           Queue.add
+             (SVS_aux (SVS_assign (SVP_id (Name (id, 1)), Var (Name (id, 0))), Parse_ast.Unknown))
+@@ -1640,7 +1735,7 @@
+         | Some ctyp ->
+             IntSet.iter
+               (fun n ->
+-                let name = Jib_ssa.ssa_name n name in
++                let name = Jib_ssa_fix.ssa_name n name in
+                 if
+                   List.for_all
+                     (fun (port : sv_module_port) -> Name.compare name port.name <> 0)
+@@ -2361,9 +2456,22 @@
+         if List.mem (string_of_id f) Config.ignore then ([], fn_ctyps)
+         else (
+           let body =
++            (* SV_PROFILE=2 times each pass (one line per pass). *)
++            let timed step pass x =
++              if Sys.getenv_opt "SV_PROFILE" = Some "2" then (
++                let t = Unix.gettimeofday () in
++                let r = pass x in
++                prerr_endline
++                  (Printf.sprintf "[sv-profile] %s jib.%s %.1fs" (string_of_id f) step (Unix.gettimeofday () -. t));
++                r
++              )
++              else pass x
++            in
+             Jib_optimize.(
+-              body |> remove_undefined |> remove_functions_to_references |> flatten_instrs |> remove_dead_code
+-              |> variable_decls_to_top |> filter_clear
++              body |> timed "remove_undefined" remove_undefined
++              |> timed "remove_functions_to_references" remove_functions_to_references
++              |> timed "flatten_instrs" flatten_instrs |> timed "remove_dead_code" remove_dead_code
++              |> timed "variable_decls_to_top" variable_decls_to_top |> timed "filter_clear" filter_clear
+             )
+           in
+           if Option.is_some debug_attr then (
+--- a/globals.ml
++++ b/globals.ml
+@@ -138,8 +138,12 @@
+ (** This is the function doing the actual prepending (and comparing against the global list), to be called at the
+     "interception point". *)
+ let prepend prefix_opt s =
+-  let prefix = match prefix_opt with Some s -> s ^ "." | None -> "" in
+-  if !active && List.mem s (get_strlist ()) then prefix ^ s else s
++  (* Without --sv-global-prefix the prefix is empty and s is returned either
++     way; skip rebuilding and searching the list of globals, which is done for
++     every identifier printed and dominates printing for large models. *)
++  match prefix_opt with
++  | None -> s
++  | Some p -> if !active && List.mem s (get_strlist ()) then p ^ "." ^ s else s
+ 
+ let pp () =
+   let print_id id = print_endline @@ Printf.sprintf "global let(id) : %s" id in
+--- a/jib_ssa_fix.ml
++++ b/jib_ssa_fix.ml
+@@ -44,6 +44,9 @@
+ (*  SPDX-License-Identifier: BSD-2-Clause                                   *)
+ (****************************************************************************)
+ 
++(* Copy of libsail 0.20.3 src/lib/jib_ssa.ml for the RvvCore formal flow,
++   with one change marked SHARED-PATHCONDS below. *)
++open Libsail
+ open Ast_util
+ open Jib
+ open Jib_util
+@@ -385,12 +388,16 @@
+   done;
+   children
+ 
+-(** [dominate idom n w] is true if n dominates w in the tree of immediate dominators idom. *)
++(** [dominate idom n w] is true if w strictly dominates n in the tree of immediate dominators idom (it walks up
++    from n).  Upstream documents the arguments the other way round. *)
+ let rec dominate idom n w =
+   let none = -1 in
+   let p = idom.(n) in
+   if p = none then false else if p = w then true else dominate idom p w
+ 
++(* SV_UPSTREAM_DF=1 restores the upstream test (for comparisons). *)
++let upstream_df = Sys.getenv_opt "SV_UPSTREAM_DF" = Some "1"
++
+ let dominance_frontiers ?(post = false) graph root idom children =
+   let df = Array.make (cardinal graph) IntSet.empty in
+ 
+@@ -406,7 +413,17 @@
+     IntSet.iter
+       (fun c ->
+         compute_df c;
+-        IntSet.iter (fun w -> if not (dominate idom n w) then set := IntSet.add w !set) df.(c)
++        (* DF-DOMINATE: w joins DF(n) unless n strictly dominates w.  Upstream
++           calls [dominate idom n w], which asks the reverse (whether w
++           dominates n), so frontiers include nodes n dominates: phis at
++           joins that need none, and path conditions listing every
++           earlier branch.  Both are still correct, only far bigger. *)
++        IntSet.iter
++          (fun w ->
++            let n_dominates_w = if upstream_df then dominate idom n w else dominate idom w n in
++            if not n_dominates_w then set := IntSet.add w !set
++          )
++          df.(c)
+       )
+       children.(n);
+     df.(n) <- !set
+@@ -643,17 +660,24 @@
+     | Pi _ -> assert false (* Should not be introduced at this point *)
+   in
+ 
+-  let fix_phi j = function
+-    | Phi (id, ctyp, ids) ->
+-        let fix_arg k a =
+-          if k = j then (
++  (* PHI-ARGS: upstream rewrote every phi of a successor, rebuilding its whole
++     argument list, for each incoming edge: O(preds^2 * phis) at a join, which
++     never finished on execute_VSXSEGTYPE.  Record (phi index, argument index,
++     name) per edge instead, computing the name at the same point as before,
++     and rebuild each phi once after renaming.  Same result. *)
++  let phi_args = Array.make graph.next [] in
++  let record_phi_args succ j ssa =
++    List.iteri
++      (fun pi -> function
++        | Phi (_, ctyp, ids) ->
++            (* Every argument starts as the phi's variable (place_phi_functions)
++               and is no longer rewritten during renaming. *)
++            let a = List.hd ids in
+             let i = top_stack_phi a ctyp in
+-            ssa_name i a
+-          )
+-          else a
+-        in
+-        Phi (id, ctyp, List.mapi fix_arg ids)
+-    | Pi _ -> assert false (* Should not be introduced at this point *)
++            phi_args.(succ) <- (pi, j, ssa_name i a) :: phi_args.(succ)
++        | Pi _ -> assert false (* Should not be introduced at this point *)
++        )
++      ssa
+   in
+ 
+   let rec rename n =
+@@ -672,7 +696,7 @@
+                   | [] -> assert false
+                 in
+                 let j = find_j 0 n (IntSet.elements preds) in
+-                graph.nodes.(succ) <- Some ((List.map (fix_phi j) ssa, cfnode), preds, succs)
++                record_phi_args succ j ssa
+             | None -> assert false
+           )
+           (IntSet.elements succs)
+@@ -682,6 +706,29 @@
+     stacks := old_stacks
+   in
+   rename root;
++  Array.iteri
++    (fun n recorded ->
++      if recorded <> [] then (
++        match graph.nodes.(n) with
++        | Some ((ssa, cfnode), preds, succs) ->
++            let by_phi = Array.make (List.length ssa) [] in
++            List.iter (fun (pi, j, name) -> by_phi.(pi) <- (j, name) :: by_phi.(pi)) recorded;
++            let ssa =
++              List.mapi
++                (fun pi -> function
++                  | Phi (id, ctyp, ids) ->
++                      let args = Array.of_list ids in
++                      List.iter (fun (j, name) -> args.(j) <- name) by_phi.(pi);
++                      Phi (id, ctyp, Array.to_list args)
++                  | Pi _ -> assert false
++                  )
++                ssa
++            in
++            graph.nodes.(n) <- Some ((ssa, cfnode), preds, succs)
++        | None -> assert false
++      )
++    )
++    phi_args;
+   match graph.nodes.(root) with
+   | Some ((ssa, CF_start _), preds, succs) -> graph.nodes.(root) <- Some ((ssa, CF_start !phi_zeros), preds, succs)
+   | _ -> failwith "root node is not CF_start"
+@@ -702,6 +749,8 @@
+       if List.exists is_false_literal xs then [V_lit (VL_bool false, CT_bool)]
+       else List.filter (fun x -> not (is_true_literal x)) xs
+ 
++let pathcond_name n = Jib_util.name (mk_id ("pathcond#" ^ string_of_int n))
++
+ let place_pi_functions ~start ~finish ~post_idom ~post_df graph =
+   let get_guard = function
+     | CF_guard cond -> (
+@@ -730,7 +779,14 @@
+                 go post_frontier;
+                 match graph.nodes.(post_frontier) with
+                 | Some ((ssanode, _), _, succs) ->
+-                    let pathcond = get_pi ssanode in
++                    (* SHARED-PATHCONDS: refer to the path condition of the
++                       frontier node by name rather than copying its formula.
++                       Copying makes the conditions grow as trees, roughly
++                       doubling with each arm of a match, and everything
++                       downstream walks them in full.  The backend defines
++                       pathcond_name f as the conjunction of f's own Pi. *)
++                    ignore ssanode;
++                    let pathcond = [V_id (pathcond_name post_frontier, CT_bool)] in
+                     let disj =
+                       List.filter_map
+                         (fun s ->
+@@ -832,7 +888,18 @@
+   Util.opt_colors := true
+ 
+ let ssa ?globals ?debug_prefix instrs =
++  (* SV_PROFILE=1: time the steps (printed when over 1 s). *)
++  let prof_t = ref (Unix.gettimeofday ()) in
++  let prof step =
++    let mode = Sys.getenv_opt "SV_PROFILE" in
++    if mode = Some "1" || mode = Some "2" then (
++      let t = Unix.gettimeofday () in
++      if t -. !prof_t > 1.0 || mode = Some "2" then prerr_endline (Printf.sprintf "[sv-profile] ssa.%s %.1fs" step (t -. !prof_t));
++      prof_t := t
++    )
++  in
+   let start, finish, cfg = control_flow_graph instrs in
++  prof "cfg";
+   ( match debug_prefix with
+   | Some prefix ->
+       let out_chan = open_out (prefix ^ "_cfg.gv") in
+@@ -842,6 +909,7 @@
+   );
+   let idom = immediate_dominators cfg start in
+   let post_idom = immediate_dominators ~post:true cfg finish in
++  prof "dominators";
+   ( match debug_prefix with
+   | Some prefix ->
+       let out_chan = open_out (prefix ^ "_post_doms.gv") in
+@@ -853,7 +921,11 @@
+   let post_children = dominator_children post_idom in
+   let df = dominance_frontiers cfg start idom children in
+   let post_df = dominance_frontiers ~post:true cfg finish post_idom post_children in
++  prof "frontiers";
+   place_phi_functions cfg df;
++  prof "phis";
+   rename_variables (Option.value ~default:NameSet.empty globals) cfg start children;
++  prof "rename";
+   place_pi_functions ~start ~finish ~post_idom ~post_df cfg;
++  prof "pis";
+   (start, finish, cfg)
+--- a/sv_dce.ml
++++ b/sv_dce.ml
+@@ -0,0 +1,508 @@
++(* Linear-time dead code elimination for generated SystemVerilog modules.
++
++   The SSA form of an unrolled loop gives every hoisted temporary a phi
++   at every later join, so most assignments in a large function are
++   dead.  Sv_optimize.RemoveUnusedVariables removes them one layer per
++   pass over the whole IR, which never finishes on the vector
++   instructions.  This pass computes liveness once, with a worklist, per
++   module:
++
++   - A statement is removable if it is an assignment or call whose target
++     is a variable declared in the module (SVD_var or SVS_var).
++     Assignments to an index or field of such a variable count as a
++     definition that also reads it.
++   - Everything else is a root: asserts, raw statements, returns,
++     assignments to ports, conditions of if/case/loops, module
++     instantiations.
++   - Variables read by a root are live; the definitions of a live
++     variable are live, and so are the variables they read.
++
++   Dead statements become SVS_skip and declarations of variables no kept
++   statement mentions are dropped.  Modules that declare a name twice are
++   left alone (no scoping is modelled).  Dead calls are removed whatever
++   the callee; for formal checking the only effectful ones (DPI print
++   functions) do not matter. *)
++
++open Libsail
++
++open Jib
++open Jib_util
++open Smt_exp
++open Sv_ir
++
++let rec exp_vars f = function
++  | Var name -> f name
++  | Bool_lit _ | Bitvec_lit _ | Real_lit _ | String_lit _ | Unit | Member _ | Empty_list -> ()
++  | SignExtend (_, _, exp)
++  | ZeroExtend (_, _, exp)
++  | Extract (_, _, _, exp)
++  | Tester (_, exp)
++  | Unwrap (_, _, exp)
++  | Field (_, _, exp)
++  | Hd (_, exp)
++  | Tl (_, exp) ->
++      exp_vars f exp
++  | Ite (i, t, e) ->
++      exp_vars f i;
++      exp_vars f t;
++      exp_vars f e
++  | Fn (_, args) -> List.iter (exp_vars f) args
++  | Store (_, _, arr, i, x) ->
++      exp_vars f arr;
++      exp_vars f i;
++      exp_vars f x
++  | Struct (_, fields) -> List.iter (fun (_, exp) -> exp_vars f exp) fields
++
++(* The variable a place writes, and whether the write is partial. *)
++let rec place_base = function
++  | SVP_id name -> Some (name, false)
++  | SVP_index (place, _) | SVP_field (place, _) -> (
++      match place_base place with Some (name, _) -> Some (name, true) | None -> None
++    )
++  | SVP_multi _ | SVP_void _ -> None
++
++let rec place_vars f = function
++  | SVP_id name -> f name
++  | SVP_index (place, exp) ->
++      place_vars f place;
++      exp_vars f exp
++  | SVP_field (place, _) -> place_vars f place
++  | SVP_multi places -> List.iter (place_vars f) places
++  | SVP_void _ -> ()
++
++(* Variables an index or field place reads (the indices, and the base for
++   a partial write). *)
++let rec place_reads f = function
++  | SVP_id _ | SVP_void _ -> ()
++  | SVP_index (place, exp) ->
++      place_vars f place;
++      exp_vars f exp
++  | SVP_field (place, _) -> place_vars f place
++  | SVP_multi places -> List.iter (place_reads f) places
++
++exception Give_up
++
++let optimize_module (m : sv_module) : sv_module =
++  (* Declared variables. *)
++  let declared = ref NameSet.empty in
++  let declare name =
++    if NameSet.mem name !declared then raise Give_up;
++    declared := NameSet.add name !declared
++  in
++  let rec declare_stmt (SVS_aux (aux, _)) =
++    match aux with
++    | SVS_var (name, _, _) -> declare name
++    | SVS_block stmts -> List.iter declare_stmt stmts
++    | SVS_if (_, t, e) ->
++        Option.iter declare_stmt t;
++        Option.iter declare_stmt e
++    | SVS_case { cases; fallthrough; _ } ->
++        List.iter (fun (_, s) -> declare_stmt s) cases;
++        Option.iter declare_stmt fallthrough
++    | SVS_foreach (_, _, s) | SVS_for (_, s) -> declare_stmt s
++    | _ -> ()
++  in
++  List.iter
++    (function
++      | SVD_aux (SVD_var (name, _), _) -> declare name
++      | SVD_aux ((SVD_always_comb s | SVD_initial s | SVD_always_ff s), _) -> declare_stmt s
++      | _ -> ()
++      )
++    m.defs;
++  let declared = !declared in
++  let is_local name = NameSet.mem name declared in
++
++  (* Removable statements are numbered in traversal order; defs maps a
++     variable to its removable definitions, reads.(k) lists what
++     statement k reads. *)
++  let defs = Hashtbl.create 4096 in
++  let stmt_reads = ref [] in
++  let count = ref 0 in
++  let live = ref NameSet.empty in
++  let work = Stack.create () in
++  let mark name =
++    if is_local name && not (NameSet.mem name !live) then (
++      live := NameSet.add name !live;
++      Stack.push name work
++    )
++  in
++  let removable place = match place_base place with Some (name, _) when is_local name -> Some name | _ -> None in
++  let add_removable target reads =
++    let k = !count in
++    incr count;
++    stmt_reads := reads :: !stmt_reads;
++    let old = Option.value ~default:[] (Hashtbl.find_opt defs target) in
++    Hashtbl.replace defs target (k :: old)
++  in
++  let collect f =
++    let acc = ref [] in
++    f (fun name -> acc := name :: !acc);
++    !acc
++  in
++  let rec scan (SVS_aux (aux, _)) =
++    match aux with
++    | SVS_comment _ | SVS_skip | SVS_split_comb -> ()
++    | SVS_var (name, _, init) -> (
++        match init with Some exp -> add_removable name (collect (fun f -> exp_vars f exp)) | None -> ()
++      )
++    | SVS_assign (place, exp) -> (
++        match removable place with
++        | Some name -> add_removable name (collect (fun f -> place_reads f place; exp_vars f exp))
++        | None ->
++            place_reads mark place;
++            exp_vars mark exp
++      )
++    | SVS_call (place, _, args) -> (
++        match removable place with
++        | Some name -> add_removable name (collect (fun f -> place_reads f place; List.iter (exp_vars f) args))
++        | None ->
++            place_reads mark place;
++            List.iter (exp_vars mark) args
++      )
++    | SVS_continuous_assign (place, exp) ->
++        place_reads mark place;
++        exp_vars mark exp
++    | SVS_block stmts -> List.iter scan stmts
++    | SVS_if (cond, t, e) ->
++        exp_vars mark cond;
++        Option.iter scan t;
++        Option.iter scan e
++    | SVS_case { head_exp; cases; fallthrough } ->
++        exp_vars mark head_exp;
++        List.iter
++          (fun (exp, s) ->
++            exp_vars mark exp;
++            scan s
++          )
++          cases;
++        Option.iter scan fallthrough
++    | SVS_assert (_, cond, msg) ->
++        exp_vars mark cond;
++        exp_vars mark msg
++    | SVS_foreach (_, exp, s) ->
++        exp_vars mark exp;
++        scan s
++    | SVS_for ({ for_var = _, _, init; for_cond; _ }, s) ->
++        exp_vars mark init;
++        exp_vars mark for_cond;
++        scan s
++    | SVS_raw (_, inputs, outputs) ->
++        List.iter mark inputs;
++        List.iter mark outputs
++    | SVS_return exp -> exp_vars mark exp
++  in
++  List.iter
++    (function
++      | SVD_aux ((SVD_always_comb s | SVD_initial s | SVD_always_ff s), _) -> scan s
++      | SVD_aux (SVD_instantiate { input_connections; output_connections; _ }, _) ->
++          List.iter (exp_vars mark) input_connections;
++          List.iter (place_vars mark) output_connections
++      | _ -> ()
++      )
++    m.defs;
++  let stmt_reads = Array.of_list (List.rev !stmt_reads) in
++  let stmt_live = Array.make !count false in
++  while not (Stack.is_empty work) do
++    let name = Stack.pop work in
++    List.iter
++      (fun k ->
++        if not stmt_live.(k) then (
++          stmt_live.(k) <- true;
++          List.iter mark stmt_reads.(k)
++        )
++      )
++      (Option.value ~default:[] (Hashtbl.find_opt defs name))
++  done;
++
++  (* Rewrite, numbering removable statements in the same order as scan. *)
++  let count = ref 0 in
++  let mentioned = ref NameSet.empty in
++  let mention name = mentioned := NameSet.add name !mentioned in
++  let next () =
++    let k = !count in
++    incr count;
++    stmt_live.(k)
++  in
++  let skip l = SVS_aux (SVS_skip, l) in
++  let rec rewrite (SVS_aux (aux, l) as stmt) =
++    match aux with
++    | SVS_var (name, ctyp, Some exp) ->
++        if next () then (
++          exp_vars mention exp;
++          mention name;
++          stmt
++        )
++        else SVS_aux (SVS_var (name, ctyp, None), l)
++    | SVS_assign (place, exp) when removable place <> None ->
++        if next () then (
++          place_vars mention place;
++          exp_vars mention exp;
++          stmt
++        )
++        else skip l
++    | SVS_call (place, _, args) when removable place <> None ->
++        if next () then (
++          place_vars mention place;
++          List.iter (exp_vars mention) args;
++          stmt
++        )
++        else skip l
++    | SVS_assign (place, exp) | SVS_continuous_assign (place, exp) ->
++        place_vars mention place;
++        exp_vars mention exp;
++        stmt
++    | SVS_call (place, _, args) ->
++        place_vars mention place;
++        List.iter (exp_vars mention) args;
++        stmt
++    | SVS_block stmts ->
++        let stmts = List.filter (function SVS_aux (SVS_skip, _) -> false | _ -> true) (List.map rewrite stmts) in
++        if stmts = [] then skip l else SVS_aux (SVS_block stmts, l)
++    | SVS_if (cond, t, e) ->
++        exp_vars mention cond;
++        SVS_aux (SVS_if (cond, Option.map rewrite t, Option.map rewrite e), l)
++    | SVS_case { head_exp; cases; fallthrough } ->
++        exp_vars mention head_exp;
++        let cases =
++          List.map
++            (fun (exp, s) ->
++              exp_vars mention exp;
++              (exp, rewrite s)
++            )
++            cases
++        in
++        SVS_aux (SVS_case { head_exp; cases; fallthrough = Option.map rewrite fallthrough }, l)
++    | SVS_assert (_, cond, msg) ->
++        exp_vars mention cond;
++        exp_vars mention msg;
++        stmt
++    | SVS_foreach (name, exp, s) ->
++        exp_vars mention exp;
++        SVS_aux (SVS_foreach (name, exp, rewrite s), l)
++    | SVS_for (({ for_var = _, _, init; for_cond; _ } as f), s) ->
++        exp_vars mention init;
++        exp_vars mention for_cond;
++        SVS_aux (SVS_for (f, rewrite s), l)
++    | SVS_raw (_, inputs, outputs) ->
++        List.iter mention inputs;
++        List.iter mention outputs;
++        stmt
++    | SVS_return exp ->
++        exp_vars mention exp;
++        stmt
++    | SVS_var (_, _, None) | SVS_comment _ | SVS_skip | SVS_split_comb -> stmt
++  in
++  let defs =
++    List.map
++      (function
++        | SVD_aux (SVD_always_comb s, l) -> SVD_aux (SVD_always_comb (rewrite s), l)
++        | SVD_aux (SVD_initial s, l) -> SVD_aux (SVD_initial (rewrite s), l)
++        | SVD_aux (SVD_always_ff s, l) -> SVD_aux (SVD_always_ff (rewrite s), l)
++        | SVD_aux (SVD_instantiate { input_connections; output_connections; _ }, _) as def ->
++            List.iter (exp_vars mention) input_connections;
++            List.iter (place_vars mention) output_connections;
++            def
++        | def -> def
++        )
++      m.defs
++  in
++  (* Drop declarations nothing mentions any more. *)
++  let rec drop_decls (SVS_aux (aux, l) as stmt) =
++    match aux with
++    | SVS_var (name, _, None) when not (NameSet.mem name !mentioned) -> skip l
++    | SVS_block stmts ->
++        let stmts = List.filter (function SVS_aux (SVS_skip, _) -> false | _ -> true) (List.map drop_decls stmts) in
++        if stmts = [] then skip l else SVS_aux (SVS_block stmts, l)
++    | SVS_if (cond, t, e) -> SVS_aux (SVS_if (cond, Option.map drop_decls t, Option.map drop_decls e), l)
++    | SVS_case c ->
++        SVS_aux
++          ( SVS_case
++              {
++                c with
++                cases = List.map (fun (exp, s) -> (exp, drop_decls s)) c.cases;
++                fallthrough = Option.map drop_decls c.fallthrough;
++              },
++            l
++          )
++    | SVS_foreach (name, exp, s) -> SVS_aux (SVS_foreach (name, exp, drop_decls s), l)
++    | SVS_for (f, s) -> SVS_aux (SVS_for (f, drop_decls s), l)
++    | _ -> stmt
++  in
++  let defs =
++    List.filter_map
++      (function
++        | SVD_aux (SVD_var (name, _), _) when not (NameSet.mem name !mentioned) -> None
++        | SVD_aux (SVD_always_comb s, l) -> Some (SVD_aux (SVD_always_comb (drop_decls s), l))
++        | SVD_aux (SVD_initial s, l) -> Some (SVD_aux (SVD_initial (drop_decls s), l))
++        | SVD_aux (SVD_always_ff s, l) -> Some (SVD_aux (SVD_always_ff (drop_decls s), l))
++        | def -> Some def
++        )
++      defs
++  in
++  { m with defs }
++
++(* Copy propagation.  For a statement x = y at the top level of an
++   always_comb block, where x and y are local variables of the same type,
++   each with exactly one definition, both whole-variable assignments at
++   that top level (or y an input port), replace x by y everywhere and drop
++   the copy.  In SSA every read of x follows its definition, which follows
++   y's single definition, so the value is the same. *)
++let rec exp_subst f = function
++  | Var name -> Var (f name)
++  | (Bool_lit _ | Bitvec_lit _ | Real_lit _ | String_lit _ | Unit | Member _ | Empty_list) as exp -> exp
++  | SignExtend (n, m, exp) -> SignExtend (n, m, exp_subst f exp)
++  | ZeroExtend (n, m, exp) -> ZeroExtend (n, m, exp_subst f exp)
++  | Extract (n, m, k, exp) -> Extract (n, m, k, exp_subst f exp)
++  | Tester (ctor, exp) -> Tester (ctor, exp_subst f exp)
++  | Unwrap (ctor, b, exp) -> Unwrap (ctor, b, exp_subst f exp)
++  | Field (s, field, exp) -> Field (s, field, exp_subst f exp)
++  | Hd (op, exp) -> Hd (op, exp_subst f exp)
++  | Tl (op, exp) -> Tl (op, exp_subst f exp)
++  | Ite (i, t, e) -> Ite (exp_subst f i, exp_subst f t, exp_subst f e)
++  | Fn (op, args) -> Fn (op, List.map (exp_subst f) args)
++  | Store (info, op, arr, i, x) -> Store (info, op, exp_subst f arr, exp_subst f i, exp_subst f x)
++  | Struct (s, fields) -> Struct (s, List.map (fun (field, exp) -> (field, exp_subst f exp)) fields)
++
++(* Only reads are substituted: the base variable of a place is kept. *)
++let rec place_subst f = function
++  | SVP_index (place, exp) -> SVP_index (place_subst f place, exp_subst f exp)
++  | SVP_field (place, field) -> SVP_field (place_subst f place, field)
++  | SVP_multi places -> SVP_multi (List.map (place_subst f) places)
++  | (SVP_id _ | SVP_void _) as place -> place
++
++let copy_propagate (m : sv_module) : sv_module =
++  let types = ref NameMap.empty in
++  let inputs = List.fold_left (fun set (port : sv_module_port) -> NameSet.add port.name set) NameSet.empty m.input_ports in
++  List.iter (fun (port : sv_module_port) -> types := NameMap.add port.name port.typ !types) m.input_ports;
++  List.iter (function SVD_aux (SVD_var (name, ctyp), _) -> types := NameMap.add name ctyp !types | _ -> ()) m.defs;
++  let locals = List.fold_left (fun set -> function SVD_aux (SVD_var (name, _), _) -> NameSet.add name set | _ -> set) NameSet.empty m.defs in
++  (* Number of writes of each local anywhere, and whether its (first) write
++     is a whole-variable assignment at the top level of an always_comb. *)
++  let writes = Hashtbl.create 4096 in
++  let count_write name = if NameSet.mem name locals then Hashtbl.replace writes name (1 + Option.value ~default:0 (Hashtbl.find_opt writes name)) in
++  let top_assigned = Hashtbl.create 4096 in
++  let rec place_writes = function
++    | SVP_id name -> count_write name
++    | SVP_index (place, _) | SVP_field (place, _) -> place_writes place
++    | SVP_multi places -> List.iter place_writes places
++    | SVP_void _ -> ()
++  in
++  let rec stmt_writes (SVS_aux (aux, _)) =
++    match aux with
++    | SVS_var (name, _, _) -> raise Give_up
++    | SVS_assign (place, _) | SVS_continuous_assign (place, _) | SVS_call (place, _, _) -> place_writes place
++    | SVS_block stmts -> List.iter stmt_writes stmts
++    | SVS_if (_, t, e) ->
++        Option.iter stmt_writes t;
++        Option.iter stmt_writes e
++    | SVS_case { cases; fallthrough; _ } ->
++        List.iter (fun (_, s) -> stmt_writes s) cases;
++        Option.iter stmt_writes fallthrough
++    | SVS_foreach (_, _, s) | SVS_for (_, s) -> stmt_writes s
++    | SVS_raw (_, _, outputs) -> List.iter count_write outputs
++    | SVS_comment _ | SVS_skip | SVS_split_comb | SVS_assert _ | SVS_return _ -> ()
++  in
++  let top_level = function
++    | SVD_aux (SVD_always_comb (SVS_aux (SVS_block stmts, _)), _) -> stmts
++    | SVD_aux (SVD_always_comb stmt, _) -> [stmt]
++    | _ -> []
++  in
++  List.iter
++    (function
++      | SVD_aux ((SVD_always_comb s | SVD_initial s | SVD_always_ff s), _) -> stmt_writes s
++      | SVD_aux (SVD_instantiate { output_connections; _ }, _) -> List.iter place_writes output_connections
++      | _ -> ()
++      )
++    m.defs;
++  List.iter
++    (fun def ->
++      List.iter
++        (function
++          | SVS_aux ((SVS_assign (SVP_id name, _) | SVS_call (SVP_id name, _, _)), _) -> Hashtbl.replace top_assigned name ()
++          | _ -> ()
++          )
++        (top_level def)
++    )
++    m.defs;
++  let single name = Hashtbl.find_opt writes name = Some 1 && Hashtbl.mem top_assigned name in
++  let same_type x y =
++    match (NameMap.find_opt x !types, NameMap.find_opt y !types) with
++    | Some tx, Some ty -> ctyp_equal tx ty
++    | _ -> false
++  in
++  let subst = Hashtbl.create 4096 in
++  List.iter
++    (fun def ->
++      List.iter
++        (function
++          | SVS_aux (SVS_assign (SVP_id x, Var y), _)
++            when NameSet.mem x locals && single x && (NameSet.mem y inputs || (NameSet.mem y locals && single y)) && same_type x y ->
++              Hashtbl.replace subst x y
++          | _ -> ()
++          )
++        (top_level def)
++    )
++    m.defs;
++  if Hashtbl.length subst = 0 then m
++  else (
++    let rec resolve name = match Hashtbl.find_opt subst name with Some y -> resolve y | None -> name in
++    let f = resolve in
++    let rec rewrite (SVS_aux (aux, l)) =
++      let aux =
++        match aux with
++        | SVS_assign (SVP_id x, Var _) when Hashtbl.mem subst x -> SVS_skip
++        | SVS_assign (place, exp) -> SVS_assign (place_subst f place, exp_subst f exp)
++        | SVS_continuous_assign (place, exp) -> SVS_continuous_assign (place_subst f place, exp_subst f exp)
++        | SVS_call (place, fn, args) -> SVS_call (place_subst f place, fn, List.map (exp_subst f) args)
++        | SVS_block stmts ->
++            SVS_block (List.filter (function SVS_aux (SVS_skip, _) -> false | _ -> true) (List.map rewrite stmts))
++        | SVS_if (cond, t, e) -> SVS_if (exp_subst f cond, Option.map rewrite t, Option.map rewrite e)
++        | SVS_case { head_exp; cases; fallthrough } ->
++            SVS_case
++              {
++                head_exp = exp_subst f head_exp;
++                cases = List.map (fun (exp, s) -> (exp_subst f exp, rewrite s)) cases;
++                fallthrough = Option.map rewrite fallthrough;
++              }
++        | SVS_assert (name, cond, msg) -> SVS_assert (name, exp_subst f cond, exp_subst f msg)
++        | SVS_foreach (name, exp, s) -> SVS_foreach (name, exp_subst f exp, rewrite s)
++        | SVS_for ({ for_var = v, t, init; for_cond; for_modifier }, s) ->
++            SVS_for ({ for_var = (v, t, exp_subst f init); for_cond = exp_subst f for_cond; for_modifier }, rewrite s)
++        | SVS_raw (str, inputs, outputs) -> SVS_raw (str, List.map f inputs, outputs)
++        | SVS_return exp -> SVS_return (exp_subst f exp)
++        | (SVS_var _ | SVS_comment _ | SVS_skip | SVS_split_comb) as aux -> aux
++      in
++      SVS_aux (aux, l)
++    in
++    let defs =
++      List.filter_map
++        (function
++          | SVD_aux (SVD_var (name, _), _) when Hashtbl.mem subst name -> None
++          | SVD_aux (SVD_always_comb s, l) -> Some (SVD_aux (SVD_always_comb (rewrite s), l))
++          | SVD_aux (SVD_initial s, l) -> Some (SVD_aux (SVD_initial (rewrite s), l))
++          | SVD_aux (SVD_always_ff s, l) -> Some (SVD_aux (SVD_always_ff (rewrite s), l))
++          | SVD_aux (SVD_instantiate i, l) ->
++              Some
++                (SVD_aux
++                   ( SVD_instantiate
++                       {
++                         i with
++                         input_connections = List.map (exp_subst f) i.input_connections;
++                         output_connections = List.map (place_subst f) i.output_connections;
++                       },
++                     l
++                   )
++                )
++          | def -> Some def
++          )
++        m.defs
++    in
++    { m with defs }
++  )
++
++let optimize_def = function
++  | SVD_aux (SVD_module m, l) ->
++      let m = try optimize_module m with Give_up -> m in
++      let m = try copy_propagate m with Give_up -> m in
++      SVD_aux (SVD_module m, l)
++  | def -> def

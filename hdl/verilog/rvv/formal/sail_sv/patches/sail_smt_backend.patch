@@ -1,0 +1,493 @@
+--- a/sail_plugin_smt.ml
++++ b/sail_plugin_smt.ml
+@@ -131,16 +131,62 @@
+     ("properties", []);
+   ]
+ 
++open Jib
++
++(* Jib_compile unrolls a loop by copying the once-compiled body for every
++   iteration, labels included, so an unrolled loop whose body contains a match
++   (finish_match_N, case_N) defines the same label once per iteration.  The
++   SSA control-flow graph then sends jumps to the wrong copy and fails with
++   "control flow graph is not acyclic".  Each copy is self-contained, so give
++   every label a fresh name and resolve each jump to the nearest definition in
++   its own instruction list or an enclosing one. *)
++let uniquify_labels body =
++  let counter = ref 0 in
++  let rec go env instrs =
++    let here = List.filter_map (function I_aux (I_label l, _) -> Some l | _ -> None) instrs in
++    if List.length (List.sort_uniq String.compare here) <> List.length here then
++      raise (Reporting.err_general Parse_ast.Unknown "uniquify_labels: label defined twice in one instruction list");
++    let env =
++      List.fold_left
++        (fun env l ->
++          incr counter;
++          Util.StringMap.add l (l ^ "_u" ^ string_of_int !counter) env
++        )
++        env here
++    in
++    let rn l = match Util.StringMap.find_opt l env with Some l' -> l' | None -> l in
++    List.map
++      (fun (I_aux (i, a)) ->
++        let i =
++          match i with
++          | I_label l -> I_label (rn l)
++          | I_goto l -> I_goto (rn l)
++          | I_jump (c, l) -> I_jump (c, rn l)
++          | I_block is -> I_block (go env is)
++          | I_try_block is -> I_try_block (go env is)
++          | I_if (c, t, e) -> I_if (c, go env t, go env e)
++          | i -> i
++        in
++        I_aux (i, a)
++      )
++      instrs
++  in
++  go Util.StringMap.empty body
++
++
+ let smt_target out_file { ast; effect_info; env = orig_env; _ } =
+   let open Ast_compare in
+   let properties = Property.find_properties ast in
+   let prop_ids = Bindings.bindings properties |> List.map fst |> IdSet.of_list in
++  prerr_endline (Printf.sprintf "[smt-fix] %d properties" (IdSet.cardinal prop_ids));
+   let ast = Callgraph.filter_ast_ids prop_ids IdSet.empty ast in
++  Specialize_fix.add_initial_calls prop_ids;
++  (* Jib_compile slices the program from libsail's own Specialize state. *)
+   Specialize.add_initial_calls prop_ids;
+   let ast_smt, env, effect_info =
+     if !opt_smt_specialize then (
+-      let ast_smt, env, effect_info = Specialize.(specialize typ_specialization orig_env ast effect_info) in
+-      Specialize.(specialize_passes 2 int_specialization_with_externs env ast_smt effect_info)
++      let ast_smt, env, effect_info = Specialize_fix.(specialize typ_specialization orig_env ast effect_info) in
++      Specialize_fix.(specialize_passes 2 int_specialization_with_externs env ast_smt effect_info)
+     )
+     else (ast, orig_env, effect_info)
+   in
+@@ -149,6 +195,15 @@
+   in
+   Reporting.opt_warnings := true;
+   let cdefs, ctx, register_map = Jib_smt.compile ~unroll_limit:10 env effect_info ast_smt in
++  let cdefs =
++    List.map
++      (function
++        | CDEF_aux (CDEF_fundef (id, ret, args, body), annot) ->
++            CDEF_aux (CDEF_fundef (id, ret, args, uniquify_labels body), annot)
++        | cdef -> cdef
++        )
++      cdefs
++  in
+   let module SMTGen = Jib_smt.Make (struct
+     let max_unknown_integer_width = !opt_smt_unknown_integer_width
+     let max_unknown_bitvector_width = !opt_smt_unknown_bitvector_width
+@@ -162,6 +217,7 @@
+   let t = Profile.start () in
+   let generated_smt = SMTGen.generate_smt ~properties ~name_file ~smt_includes:!opt_smt_includes ctx cdefs in
+   Profile.finish "Generating SMT" t;
++  prerr_endline (Printf.sprintf "[smt-fix] generated %d files" (List.length generated_smt));
+   if !opt_smt_auto then (
+     let unsats =
+       List.map
+--- a/jib_smt.ml
++++ b/jib_smt.ml
+@@ -190,7 +190,7 @@
+ type state = {
+   events : smt_exp Stack.t EventMap.t ref;
+   node : int;
+-  cfg : (Jib_ssa.ssa_elem list * Jib_ssa.cf_node) Jib_ssa.array_graph;
++  cfg : (Jib_ssa_fix.ssa_elem list * Jib_ssa_fix.cf_node) Jib_ssa_fix.array_graph;
+   arg_stack : (int * string) Stack.t;
+ }
+ 
+@@ -240,13 +240,15 @@
+       (struct
+         let print_bits l = function _ -> Reporting.unreachable l __POS__ "print_bits"
+ 
+-        let string_of_bits l = function _ -> Reporting.unreachable l __POS__ "string_of_bits"
++        (* Strings only appear in assert messages, which do not affect the
++           result; fix_smt_arrays.py replaces calls to this name by "". *)
++        let string_of_bits l = function _ -> "proof_string_stub"
+ 
+-        let dec_str l = function _ -> Reporting.unreachable l __POS__ "dec_str"
++        let dec_str l = function _ -> "proof_string_stub"
+ 
+-        let hex_str l = function _ -> Reporting.unreachable l __POS__ "hex_str"
++        let hex_str l = function _ -> "proof_string_stub"
+ 
+-        let hex_str_upper l = function _ -> Reporting.unreachable l __POS__ "hex_str_upper"
++        let hex_str_upper l = function _ -> "proof_string_stub"
+ 
+         let count_leading_zeros l = function _ -> Reporting.unreachable l __POS__ "count_leading_zeros"
+ 
+@@ -267,6 +269,47 @@
+   let return = Smt_gen.return
+   let mapM = Smt_gen.mapM
+ 
++  (* Smt_gen does not convert between fixed-length vectors whose element types
++     differ (a property's vector(n, bits(8)) bound to the vector(n, bits('sew))
++     parameter of an inlined generic helper): the value is passed through
++     unchanged and the SMT is ill-sorted.  Convert element by element, building
++     the result as a chain of stores over a constant array. *)
++  let rec smt_conversion_fv ~into ~from smt =
++    let sort_string = function
++      | CT_fbits w -> Some (Printf.sprintf "(_ BitVec %d)" w)
++      | CT_lbits -> Some "Bits"
++      | _ -> None
++    in
++    match (into, from) with
++    | CT_fvector (n, e_into), CT_fvector (m, e_from) when n = m && n > 1 && not (ctyp_equal e_into e_from) -> (
++        let sz = required_width (Big_int.of_int (n - 1)) - 1 in
++        let idx i = Smt_gen.bvint sz (Big_int.of_int i) in
++        match sort_string e_into with
++        | None -> Smt.smt_conversion ~into ~from smt
++        | Some elem_sort ->
++            let* elems =
++              mapM
++                (fun i -> smt_conversion_fv ~into:e_into ~from:e_from (Fn ("select", [smt; idx i])))
++                (List.init n Fun.id)
++            in
++            let base =
++              Fn (Printf.sprintf "(as const (Array (_ BitVec %d) %s))" sz elem_sort, [List.hd elems])
++            in
++            return (List.fold_left (fun arr (i, e) -> Fn ("store", [arr; idx i; e])) base (List.mapi (fun i e -> (i, e)) elems))
++      )
++    | _ -> Smt.smt_conversion ~into ~from smt
++
++  (* A bit read or update of a fixed-width bitvector at a constant index that
++     is out of range.  After the V model's loops are given constant bounds,
++     such accesses occur only in branches their guard (i < n) makes
++     unreachable: Sail's type checker proves every reachable index in range.
++     Smt_gen still builds terms for them, and with an out-of-range constant
++     those terms are ill-sorted, so give them a well-sorted value instead. *)
++  let out_of_range_bit_index vec i =
++    match (cval_ctyp vec, cval_ctyp i) with
++    | CT_fbits n, CT_constant c -> Big_int.less c Big_int.zero || Big_int.greater_equal c (Big_int.of_int n)
++    | _ -> false
++
+   let rec sequence = function
+     | x :: xs ->
+         let* y = x in
+@@ -371,7 +414,7 @@
+      (define-const v/o (ite cond_1 v/n v/m))
+   *)
+   let smt_ssanode cfg pathconds =
+-    let open Jib_ssa in
++    let open Jib_ssa_fix in
+     function
+     | Pi _ -> return None
+     | Phi (id, ctyp, ids) -> (
+@@ -433,7 +476,7 @@
+      true.
+   *)
+   let rec get_pathcond n cfg =
+-    let open Jib_ssa in
++    let open Jib_ssa_fix in
+     let get_pi m =
+       match get_vertex cfg m with
+       | Some ((ssa_elems, _), _, _) ->
+@@ -528,7 +571,14 @@
+         let extern = match extern_info with Extern _ -> true | Call -> false in
+         if ctx_is_extern function_id ctx then (
+           let name = ctx_get_extern function_id ctx in
+-          if name = "sail_assume" then (
++          (* Integer specialization renames externs to <instantiation>#name. *)
++          let base_name = match String.rindex_opt name '#' with Some i -> String.sub name (i + 1) (String.length name - i - 1) | None -> name in
++          if String.length base_name >= 10 && String.sub base_name 0 10 = "undefined_" then
++            (* undefined_bitvector and friends: an unconstrained value, as
++               internal_vector_init below.  Smt_gen has no generator for them,
++               and the specialized names are not recognised at all. *)
++            singleton (declare_const id ret_ctyp)
++          else if name = "sail_assume" then (
+             match args with
+             | [assumption] ->
+                 let* smt = Smt.smt_cval assumption in
+@@ -543,9 +593,48 @@
+           )
+           else (
+             match Smt.builtin ~allow_io:false name with
+-            | Some generator ->
+-                let* value = generator args ret_ctyp in
+-                singleton (define_const id ret_ctyp value)
++            | Some generator -> (
++                match args with
++                | [vec; i] when (name = "vector_access" || name = "plain_vector_access") && out_of_range_bit_index vec i ->
++                    singleton (define_const id ret_ctyp (Bitvec_lit [Sail2_values.B0]))
++                | [vec; i; _] when (name = "vector_update" || name = "plain_vector_update") && out_of_range_bit_index vec i ->
++                    let* smt = Smt.smt_cval vec in
++                    singleton (define_const id ret_ctyp smt)
++                | _ ->
++                (* An element read whose element type differs from the
++                   expected result type (see smt_conversion_fv): read at the
++                   element type, then convert. *)
++                match args with
++                | vec :: _
++                  when (name = "vector_access" || name = "plain_vector_access")
++                       && (match cval_ctyp vec with
++                          | CT_fvector (_, e) -> not (ctyp_equal e ret_ctyp)
++                          | _ -> false) ->
++                    let elem_ctyp = match cval_ctyp vec with CT_fvector (_, e) -> e | _ -> assert false in
++                    let* value = generator args elem_ctyp in
++                    let* value = smt_conversion_fv ~into:ret_ctyp ~from:elem_ctyp value in
++                    singleton (define_const id ret_ctyp value)
++                (* SUBRANGE-LENGTH: Smt_gen's general vector_subrange case
++                   gives a runtime-width result the source width as its length
++                   instead of i - j + 1; the contents are already masked, so
++                   replace the length (same fix as in the SV plugin). *)
++                | [_; i; j] when name = "vector_subrange" && ret_ctyp = CT_lbits ->
++                    let index c =
++                      let* x = Smt.smt_cval c in
++                      let* x = Smt.smt_conversion ~into:CT_lint ~from:(cval_ctyp c) x in
++                      Smt.smt_conversion ~into:(CT_fbits lbits_index_width) ~from:CT_lint x
++                    in
++                    let* v = generator args ret_ctyp in
++                    let* i' = index i in
++                    let* j' = index j in
++                    let len =
++                      Fn ("bvadd", [Fn ("bvsub", [i'; j']); Smt_gen.bvint lbits_index_width (Big_int.of_int 1)])
++                    in
++                    singleton (define_const id ret_ctyp (Fn ("Bits", [len; Fn ("contents", [v])])))
++                | _ ->
++                    let* value = generator args ret_ctyp in
++                    singleton (define_const id ret_ctyp value)
++              )
+             | None -> raise (Reporting.err_general l ("No generator " ^ string_of_id function_id))
+           )
+         )
+@@ -562,16 +651,25 @@
+           match args with
+           | [vec; i; x] ->
+               let sz = required_width (Big_int.of_int (Smt.generic_vector_length (cval_ctyp vec) - 1)) - 1 in
++              let vec_ctyp = cval_ctyp vec in
+               let* vec = Smt.smt_cval vec in
+               let* i =
+                 Smt_gen.bind (Smt.smt_cval i) (Smt_gen.unsigned_size ~into:sz ~from:(Smt.int_size (cval_ctyp i)))
+               in
+-              let* x = Smt.smt_cval x in
++              let* x =
++                match vec_ctyp with
++                | CT_fvector (_, e) | CT_vector e ->
++                    Smt_gen.bind (Smt.smt_cval x) (smt_conversion_fv ~into:e ~from:(cval_ctyp x))
++                | _ -> Smt.smt_cval x
++              in
+               singleton (define_const id ret_ctyp (Fn ("store", [vec; i; x])))
+           | _ -> Reporting.unreachable l __POS__ "Bad arguments for internal_vector_update"
+         )
+         else if extern && string_of_id function_id = "update_fbits" then (
+           match args with
++          | [vec; i; _] when out_of_range_bit_index vec i ->
++              let* smt = Smt.smt_cval vec in
++              singleton (define_const id ret_ctyp smt)
+           | [vec; i; x] ->
+               let* smt = Smt.builtin_vector_update vec i x ret_ctyp in
+               singleton (define_const id ret_ctyp smt)
+@@ -599,11 +697,11 @@
+         else failwith ("Unrecognised function " ^ string_of_id function_id)
+     | I_init (ctyp, id, Init_cval cval) | I_copy (CL_id (id, ctyp), cval) ->
+         let* smt = Smt.smt_cval cval in
+-        let* smt = Smt.smt_conversion ~into:ctyp ~from:(cval_ctyp cval) smt in
++        let* smt = smt_conversion_fv ~into:ctyp ~from:(cval_ctyp cval) smt in
+         singleton (define_const id ctyp smt)
+     | I_copy (clexp, cval) ->
+         let* smt = Smt.smt_cval cval in
+-        let* smt = Smt.smt_conversion ~into:(clexp_ctyp clexp) ~from:(cval_ctyp cval) smt in
++        let* smt = smt_conversion_fv ~into:(clexp_ctyp clexp) ~from:(cval_ctyp cval) smt in
+         let write, ctyp = rmw_write clexp in
+         let* modifier = rmw_modify smt clexp in
+         singleton (define_const write ctyp modifier)
+@@ -623,23 +721,23 @@
+ 
+   let generate_reg_decs inits cdefs =
+     let rec go acc = function
+-      | CDEF_aux (CDEF_register (id, ctyp, _), _) :: cdefs when not (NameMap.mem (Jib_ssa.ssa_name 0 id) inits) ->
++      | CDEF_aux (CDEF_register (id, ctyp, _), _) :: cdefs when not (NameMap.mem (Jib_ssa_fix.ssa_name 0 id) inits) ->
+           let* smt_typ = smt_ctyp ctyp in
+-          go (Declare_const (Jib_ssa.ssa_name 0 id, smt_typ) :: acc) cdefs
++          go (Declare_const (Jib_ssa_fix.ssa_name 0 id, smt_typ) :: acc) cdefs
+       | _ :: cdefs -> go acc cdefs
+       | [] -> return (List.rev acc)
+     in
+     go [] cdefs
+ 
+   let smt_terminator ctx state =
+-    let open Jib_ssa in
++    let open Jib_ssa_fix in
+     function
+     | T_end id -> add_event state Return (Var id)
+     | T_exit _ -> add_pathcond_event state Match
+     | T_undefined _ | T_goto _ | T_jump _ | T_label _ | T_none -> return ()
+ 
+   let smt_cfnode all_cdefs ctx state =
+-    let open Jib_ssa in
++    let open Jib_ssa_fix in
+     function
+     | CF_start inits ->
+         let* smt_reg_decs = generate_reg_decs inits all_cdefs in
+@@ -707,7 +805,7 @@
+     let gv_file = name ^ ".gv" in
+     prerr_endline Util.("Dumping graph: " ^ gv_file |> bold |> yellow |> clear);
+     let out_chan = open_out gv_file in
+-    Jib_ssa.make_dot out_chan cfg;
++    Jib_ssa_fix.make_dot out_chan cfg;
+     close_out out_chan
+ 
+   let debug_attr_skip_graph attr =
+@@ -724,7 +822,7 @@
+   let smt_instr_list debug_attr name ctx all_cdefs instrs =
+     let stack = Stack.create () in
+ 
+-    let open Jib_ssa in
++    let open Jib_ssa_fix in
+     let t = Profile.start () in
+     let start, _, cfg = ssa ?debug_prefix:(Option.map (fun _ -> name) debug_attr) instrs in
+     Profile.finish (Printf.sprintf "SSA conversion (%s)" name) t;
+@@ -772,6 +870,11 @@
+                        List.concat (List.map (function Pi guards -> guards | _ -> []) ssa_elems)
+                    | None -> failwith "Predecessor node does not exist"
+                  in
++                 (* SHARED-PATHCONDS (jib_ssa_fix.ml): name this node's path
++                    condition so that the nodes it controls can refer to it. *)
++                 let* own_pi = mapM Smt.smt_cval (get_pi n) in
++                 push_smt_defs stack
++                   [Define_const (Jib_ssa_fix.pathcond_name n, Bool, Smt_exp.simp SimpSet.empty (smt_conj own_pi))];
+                  let pis = List.map (Option.map get_pi) preds in
+                  let* pathconds =
+                    mapM
+@@ -942,7 +1045,13 @@
+         let vars = List.map (fun (id, ctyp) -> idecl (id_loc id) ctyp (name id)) vars in
+         smt_cdefs acc props (lets @ vars @ setup) name_file ctx all_cdefs smt_includes cdefs
+     | cdef :: cdefs -> (
+-        match smt_cdef props lets name_file ctx all_cdefs smt_includes cdef with
++        let t0 = Unix.gettimeofday () in
++        let r = smt_cdef props lets name_file ctx all_cdefs smt_includes cdef in
++        (match (r, cdef) with
++        | Some _, CDEF_aux (CDEF_val (id, _, _, _, _), _) ->
++            prerr_endline (Printf.sprintf "[smt-fix] %.1fs %s" (Unix.gettimeofday () -. t0) (string_of_id id))
++        | _ -> ());
++        match r with
+         | Some generation_info ->
+             smt_cdefs (generation_info :: acc) props lets name_file ctx all_cdefs smt_includes cdefs
+         | None -> smt_cdefs acc props lets name_file ctx all_cdefs smt_includes cdefs
+--- a/specialize_fix.ml
++++ b/specialize_fix.ml
+@@ -44,6 +44,9 @@
+ (*  SPDX-License-Identifier: BSD-2-Clause                                   *)
+ (****************************************************************************)
+ 
++(* Copy of libsail 0.20.3 src/lib/specialize.ml for the RvvCore proof tooling,
++   with one change marked BITVECTOR-LENGTHS below. *)
++open Libsail
+ open Ast
+ open Ast_compare
+ open Ast_defs
+@@ -420,12 +423,37 @@
+             (fun kopt -> not (spec.is_polymorphic kopt && KBindings.mem (kopt_kid kopt) safe_instantiation))
+             kopts
+         in
++        (* BITVECTOR-LENGTHS: Int variables that the instantiation introduces
++           in the length of a bitvector (for example 'a := bitvector('sew) or
++           bitvector('q * 'm)) are added to the quantifier without the
++           constraint that the length is >= 0, which bitvector(_) needs, so the
++           specialized val spec fails the well-formedness check.  Add that
++           constraint for each such length; bitvector types require it
++           anyway, so no valid instance is lost. *)
++        let rec bv_lengths (Typ_aux (t, _)) =
++          match t with
++          | Typ_app (f, args) when string_of_id f = "bitvector" ->
++              List.concat_map (function A_aux (A_nexp n, _) -> [n] | _ -> []) args
++          | Typ_app (_, args) -> List.concat_map (function A_aux (A_typ t, _) -> bv_lengths t | _ -> []) args
++          | Typ_tuple ts -> List.concat_map bv_lengths ts
++          | Typ_fn (ts, t) -> List.concat_map bv_lengths (t :: ts)
++          | Typ_exist (_, _, t) -> bv_lengths t
++          | _ -> []
++        in
++        let new_kids = KidSet.of_list int_frees in
++        let length_constraints =
++          KBindings.bindings instantiation |> List.map snd
++          |> List.concat_map (function A_aux (A_typ t, _) -> bv_lengths t | _ -> [])
++          |> List.filter (fun n -> not (KidSet.is_empty (KidSet.inter (tyvars_of_nexp n) new_kids)))
++          |> List.map (fun n -> nc_gteq n (nint 0))
++        in
+         let typq =
+           if List.length (typ_frees @ int_frees) = 0 && List.length kopts = 0 then []
+           else
+             List.map (mk_qi_id K_type) typ_frees
+             @ List.map (mk_qi_id K_int) int_frees
+-            @ List.map mk_qi_kopt kopts @ List.map mk_qi_nc constraints
++            @ List.map mk_qi_kopt kopts
++            @ List.map mk_qi_nc (length_constraints @ constraints)
+         in
+         let typschm = mk_typschm typq typ in
+ 
+--- a/jib_ssa_fix.ml
++++ b/jib_ssa_fix.ml
+@@ -44,6 +44,9 @@
+ (*  SPDX-License-Identifier: BSD-2-Clause                                   *)
+ (****************************************************************************)
+ 
++(* Copy of libsail 0.20.3 src/lib/jib_ssa.ml for the RvvCore formal flow,
++   with one change marked SHARED-PATHCONDS below. *)
++open Libsail
+ open Ast_util
+ open Jib
+ open Jib_util
+@@ -385,7 +388,8 @@
+   done;
+   children
+ 
+-(** [dominate idom n w] is true if n dominates w in the tree of immediate dominators idom. *)
++(** [dominate idom n w] is true if w strictly dominates n in the tree of immediate dominators idom (it walks up
++    from n).  Upstream documents the arguments the other way round. *)
+ let rec dominate idom n w =
+   let none = -1 in
+   let p = idom.(n) in
+@@ -406,7 +410,12 @@
+     IntSet.iter
+       (fun c ->
+         compute_df c;
+-        IntSet.iter (fun w -> if not (dominate idom n w) then set := IntSet.add w !set) df.(c)
++        (* DF-DOMINATE: w joins DF(n) unless n strictly dominates w.  Upstream
++           calls [dominate idom n w], which asks the reverse (whether w
++           dominates n), so frontiers include nodes n dominates: phis at
++           joins that need none, and path conditions listing every
++           earlier branch.  Both are still correct, only far bigger. *)
++        IntSet.iter (fun w -> if not (dominate idom w n) then set := IntSet.add w !set) df.(c)
+       )
+       children.(n);
+     df.(n) <- !set
+@@ -702,6 +711,8 @@
+       if List.exists is_false_literal xs then [V_lit (VL_bool false, CT_bool)]
+       else List.filter (fun x -> not (is_true_literal x)) xs
+ 
++let pathcond_name n = Jib_util.name (mk_id ("pathcond#" ^ string_of_int n))
++
+ let place_pi_functions ~start ~finish ~post_idom ~post_df graph =
+   let get_guard = function
+     | CF_guard cond -> (
+@@ -730,7 +741,14 @@
+                 go post_frontier;
+                 match graph.nodes.(post_frontier) with
+                 | Some ((ssanode, _), _, succs) ->
+-                    let pathcond = get_pi ssanode in
++                    (* SHARED-PATHCONDS: refer to the path condition of the
++                       frontier node by name rather than copying its formula.
++                       Copying makes the conditions grow as trees, roughly
++                       doubling with each arm of a match, and everything
++                       downstream walks them in full.  The backend defines
++                       pathcond_name f as the conjunction of f's own Pi. *)
++                    ignore ssanode;
++                    let pathcond = [V_id (pathcond_name post_frontier, CT_bool)] in
+                     let disj =
+                       List.filter_map
+                         (fun s ->
+--- a/dune
++++ b/dune
+@@ -11,7 +11,7 @@
+  (modes
+   (native plugin)
+   (byte plugin))
+- (libraries libsail))
++ (libraries libsail unix))
+ 
+ (install
+  (section

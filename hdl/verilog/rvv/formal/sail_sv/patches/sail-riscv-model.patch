@@ -1,0 +1,2586 @@
+diff --git a/model/extensions/V/vext_arith_insts.sail b/model/extensions/V/vext_arith_insts.sail
+index 9de321c..b914a5b 100644
+--- a/model/extensions/V/vext_arith_insts.sail
++++ b/model/extensions/V/vext_arith_insts.sail
+@@ -88,20 +88,20 @@ function clause execute VVTYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vs1_val : vector('n, bits('m)) = if funct6 == VV_VRGATHEREI16 then vector_init(zeros()) else read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs1_val : vector(vlen, bits('m)) = if funct6 == VV_VRGATHEREI16 then vector_init(zeros()) else read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+   // See above for the vs1 operand of vrgatherei16.vv.  This is a
+   // different variable from `vs1_val` due to its different type.
+-  let vs1_val_vrgatherei16 : vector('n, bits(16)) = if funct6 == VV_VRGATHEREI16
++  let vs1_val_vrgatherei16 : vector(vlen, bits(16)) = if funct6 == VV_VRGATHEREI16
+                                                     then read_vreg(num_elem, 16, vs1_emul_pow, vs1)
+                                                     else vector_init(zeros());
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         VV_VADD          => vs2_val[i] + vs1_val[i],
+@@ -241,14 +241,14 @@ function clause execute NVSTYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         NVS_VNSRL  => {
+@@ -316,14 +316,14 @@ function clause execute NVTYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let shift_amount = get_shift_amount(vs1_val[i], SEW_widen);
+       let rounding_incr = get_fixed_rounding_incr(vs2_val[i], shift_amount);
+@@ -383,13 +383,13 @@ function clause execute MASKTYPEV(vs2, vs1, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, 0b0, zvreg);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+-  var result  : vector('n, bits('m)) = vector_init(zeros());
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  var result  : vector(vlen, bits('m)) = vector_init(zeros());
+ 
+   let tail_ag : agtype = get_vtype_vta();
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if i < start_element then {
+       result[i] = vd_val[i]
+     } else if i > end_element | i >= real_num_elem then {
+@@ -433,13 +433,13 @@ function clause execute MOVETYPEV(vs1, vd) = {
+   let 'n = num_elem;
+   let 'm = SEW;
+ 
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, ones());
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, ones());
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then result[i] = vs1_val[i]
+   };
+ 
+@@ -499,13 +499,13 @@ function clause execute VXTYPE(funct6, vm, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+   let rs1_val : bits('m)             = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         VX_VADD    => vs2_val[i] + rs1_val,
+@@ -629,14 +629,14 @@ function clause execute NXSTYPE(funct6, vm, vs2, rs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+   let rs1_val : bits('m)             = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
++  let vs2_val : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         NXS_VNSRL  => {
+@@ -702,14 +702,14 @@ function clause execute NXTYPE(funct6, vm, vs2, rs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+   let rs1_val : bits('m)             = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
++  let vs2_val : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let shift_amount = get_shift_amount(rs1_val, SEW_widen);
+       let rounding_incr = get_fixed_rounding_incr(vs2_val[i], shift_amount);
+@@ -783,13 +783,13 @@ function clause execute VXSG(funct6, vm, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+   let rs1_val : nat                  = unsigned(X(rs1));
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         VX_VSLIDEUP    => {
+@@ -853,12 +853,12 @@ function clause execute MASKTYPEX(vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, 0b0, zvreg);
+   let rs1_val : bits('m)             = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+-  var result  : vector('n, bits('m)) = vector_init(zeros());
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  var result  : vector(vlen, bits('m)) = vector_init(zeros());
+ 
+   let tail_ag : agtype = get_vtype_vta();
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if i < start_element then {
+       result[i] = vd_val[i]
+     } else if i > end_element | i >= real_num_elem then {
+@@ -900,12 +900,12 @@ function clause execute MOVETYPEX(rs1, vd) = {
+   let 'm = SEW;
+ 
+   let rs1_val : bits('m)             = get_scalar(rs1, 'm);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, ones());
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, ones());
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then result[i] = rs1_val
+   };
+ 
+@@ -957,13 +957,13 @@ function clause execute VITYPE(funct6, vm, vs2, simm, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+   let imm_val : bits('m)             = sign_extend(simm);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         VI_VADD    => vs2_val[i] + imm_val,
+@@ -1060,14 +1060,14 @@ function clause execute NISTYPE(funct6, vm, vs2, uimm, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+   let imm_val : bits('m)             = zero_extend(uimm);
+-  let vs2_val : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
++  let vs2_val : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         NIS_VNSRL  => {
+@@ -1133,14 +1133,14 @@ function clause execute NITYPE(funct6, vm, vs2, uimm, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+   let imm_val : bits('m)             = zero_extend(uimm);
+-  let vs2_val : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
++  let vs2_val : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let shift_amount = get_shift_amount(imm_val, SEW_widen);
+       let rounding_incr = get_fixed_rounding_incr(vs2_val[i], shift_amount);
+@@ -1213,13 +1213,13 @@ function clause execute VISG(funct6, vm, vs2, simm, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+   let imm_val : nat                  = unsigned(zero_extend(xlen, simm));
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         VI_VSLIDEUP    => {
+@@ -1283,12 +1283,12 @@ function clause execute MASKTYPEI(vs2, simm, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, 0b0, zvreg);
+   let imm_val : bits('m)             = sign_extend(simm);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+-  var result  : vector('n, bits('m)) = vector_init(zeros());
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  var result  : vector(vlen, bits('m)) = vector_init(zeros());
+ 
+   let tail_ag : agtype = get_vtype_vta();
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if i < start_element then {
+       result[i] = vd_val[i]
+     } else if i > end_element | i >= real_num_elem then {
+@@ -1330,12 +1330,12 @@ function clause execute MOVETYPEI(vd, simm) = {
+   let 'm = SEW;
+ 
+   let imm_val : bits('m)             = sign_extend(simm);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, ones());
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, ones());
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then result[i] = imm_val
+   };
+ 
+@@ -1390,11 +1390,11 @@ function clause execute VMVRTYPE(vs2, nreg, vd) = {
+   let 'n = num_elem;
+   let 'm = SEW;
+ 
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, EMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, EMUL_pow, vd);
+-  var result  : vector('n, bits('m)) = vector_init(zeros());
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, EMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, EMUL_pow, vd);
++  var result  : vector(vlen, bits('m)) = vector_init(zeros());
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     result[i] = if i < start_element then vd_val[i] else vs2_val[i]
+   };
+ 
+@@ -1455,14 +1455,14 @@ function clause execute MVVTYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         MVV_VAADDU   => {
+@@ -1580,14 +1580,14 @@ function clause execute MVVMATYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         MVV_VMACC  => mult_to_bits_half(SEW, Signed, Signed, vs1_val[i], vs2_val[i], Low) + vd_val[i],
+@@ -1654,14 +1654,14 @@ function clause execute WVVTYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         WVV_VADD    => to_bits_unsafe(SEW_widen, signed(vs2_val[i]) + signed(vs1_val[i])),
+@@ -1732,14 +1732,14 @@ function clause execute WVTYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         WV_VADD  => to_bits_unsafe(SEW_widen, signed(vs2_val[i]) + signed(vs1_val[i])),
+@@ -1807,14 +1807,14 @@ function clause execute WMVVTYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         WMVV_VWMACC   => to_bits_unsafe(SEW_widen, signed(vs1_val[i]) * signed(vs2_val[i])) + vd_val[i],
+@@ -1885,13 +1885,13 @@ function clause execute VEXTTYPE(funct6, vm, vs2, vd) = {
+   let 'o = SEW_div;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+-  let vs2_val : vector('n, bits('o)) = read_vreg(num_elem, SEW_div, LMUL_pow_div, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_div, LMUL_pow_div, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         VEXT2_ZVF2 => zero_extend(vs2_val[i]),
+@@ -1946,7 +1946,7 @@ function clause execute VMVXS(vs2, rd) = {
+   let 'n = num_elem;
+   let 'm = SEW;
+ 
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, 0, vs2);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, 0, vs2);
+   X(rd) = if xlen < SEW then vs2_val[0][xlen - 1 .. 0]
+           else if xlen > SEW then sign_extend(vs2_val[0])
+           else vs2_val[0];
+@@ -1984,13 +1984,13 @@ function clause execute MVVCOMPRESS(vs2, vs1, vd) = {
+   let 'm = SEW;
+ 
+   let vs1_val : bits('n)             = read_vmask(num_elem, 0b0, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+-  var result  : vector('n, bits('m)) = vector_init(zeros());
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  var result  : vector(vlen, bits('m)) = vector_init(zeros());
+ 
+   // body elements
+   var vd_idx : nat = 0;
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if i <= end_element then {
+       if vs1_val[i] == 0b1 then {
+         let 'p = vd_idx;
+@@ -2004,7 +2004,7 @@ function clause execute MVVCOMPRESS(vs2, vs1, vd) = {
+   if vd_idx < num_elem then {
+     let tail_ag : agtype = get_vtype_vta();
+     let 'p = vd_idx;
+-    foreach (i from 'p to (num_elem - 1)) {
++    foreach (i from 0 to (sizeof(vlen) - 1)) if 'p <= i & i < num_elem then {
+       result[i] = match tail_ag {
+         UNDISTURBED => vd_val[i],
+         AGNOSTIC    => vd_val[i] // TODO: configuration support
+@@ -2068,13 +2068,13 @@ function clause execute MVXTYPE(funct6, vm, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+   let rs1_val : bits('m)             = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         MVX_VAADDU       => {
+@@ -2199,13 +2199,13 @@ function clause execute MVXMATYPE(funct6, vm, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+   let rs1_val : bits('m)             = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         MVX_VMACC  => mult_to_bits_half(SEW, Signed, Signed, rs1_val, vs2_val[i], Low) + vd_val[i],
+@@ -2271,14 +2271,14 @@ function clause execute WVXTYPE(funct6, vm, vs2, rs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+   let rs1_val : bits('m)             = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         WVX_VADD    => to_bits_unsafe(SEW_widen, signed(vs2_val[i]) + signed(rs1_val)),
+@@ -2348,14 +2348,14 @@ function clause execute WXTYPE(funct6, vm, vs2, rs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+   let rs1_val : bits('m)             = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
++  let vs2_val : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         WX_VADD  => to_bits_unsafe(SEW_widen, signed(vs2_val[i]) + signed(rs1_val)),
+@@ -2421,14 +2421,14 @@ function clause execute WMVXTYPE(funct6, vm, vs2, rs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+   let rs1_val : bits('m)             = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         WMVX_VWMACCU  => (to_bits_unsafe(SEW_widen, unsigned(rs1_val) * unsigned(vs2_val[i]))) + vd_val[i],
+@@ -2462,26 +2462,22 @@ mapping clause encdec = VMVSX(rs1, vd)
+   when (currentlyEnabled(Ext_Zve32x) & get_sew() <= 32)
+      | (currentlyEnabled(Ext_Zve64x) & get_sew() <= 64)
+ 
+-function clause execute VMVSX(rs1, vd) = {
+-  let SEW      = get_sew();
++// SEW-specialised body (experiment): called with a literal SEW so that
++// --sv-specialize gives one copy per SEW with bits(8/16/32/64) elements
++// instead of runtime-width ones.  Same statements as the original clause
++// after its legality check.
++val vmvsx_body : forall 'm, is_sew_bitsize('m). (int('m), regidx, vregidx) -> ExecutionResult
++function vmvsx_body(SEW, rs1, vd) = {
+   let num_elem = get_num_elem(0, SEW);
+-  // See above comment in VMVXS for why LMUL is used here
+-  let LMUL_pow = get_lmul_pow();
+-  let num_elem_vstart = get_num_elem(LMUL_pow, SEW);
+-
+-  if illegal_vstart(VSTART_SCALAR_MOVE, num_elem_vstart, LMUL_pow) |
+-     illegal_vd_unmasked()
+-  then return Illegal_Instruction();
+-
+   assert(num_elem > 0);
+ 
+   let 'n = num_elem;
+   let 'm = SEW;
+ 
+   let rs1_val : bits('m)             = get_scalar(rs1, 'm);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, 0, vd);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, 0, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, 0, vd_val, ones());
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, 0, vd_val, ones());
+   var result = initial_result;
+ 
+   // one body element
+@@ -2489,7 +2485,7 @@ function clause execute VMVSX(rs1, vd) = {
+ 
+   // others treated as tail elements
+   let tail_ag : agtype = get_vtype_vta();
+-  foreach (i from 1 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if 1 <= i & i < num_elem then {
+     result[i] = match tail_ag {
+       UNDISTURBED => vd_val[i],
+       AGNOSTIC    => vd_val[i] // TODO: configuration support
+@@ -2501,5 +2497,23 @@ function clause execute VMVSX(rs1, vd) = {
+   RETIRE_SUCCESS
+ }
+ 
++function clause execute VMVSX(rs1, vd) = {
++  let SEW      = get_sew();
++  // See above comment in VMVXS for why LMUL is used here
++  let LMUL_pow = get_lmul_pow();
++  let num_elem_vstart = get_num_elem(LMUL_pow, SEW);
++
++  if illegal_vstart(VSTART_SCALAR_MOVE, num_elem_vstart, LMUL_pow) |
++     illegal_vd_unmasked()
++  then return Illegal_Instruction();
++
++  match SEW {
++    8  => vmvsx_body(8, rs1, vd),
++    16 => vmvsx_body(16, rs1, vd),
++    32 => vmvsx_body(32, rs1, vd),
++    64 => vmvsx_body(64, rs1, vd)
++  }
++}
++
+ mapping clause assembly = VMVSX(rs1, vd)
+   <-> "vmv.s.x" ^ spc() ^ vreg_name(vd) ^ sep() ^ reg_name(rs1)
+diff --git a/model/extensions/V/vext_control.sail b/model/extensions/V/vext_control.sail
+index cd93182..9b9857d 100644
+--- a/model/extensions/V/vext_control.sail
++++ b/model/extensions/V/vext_control.sail
+@@ -65,7 +65,11 @@ function read_single_element(EEW, index, vrid) = {
+ }
+ 
+ // The general vreg reading operation with num_elem as max(VLMAX,VLEN/SEW)).
+-val read_vreg : forall 'n 'sew 'p, 'n >= 0 & is_sew_bitsize('sew) . (int('n), int('sew), int('p), vregidx) -> vector('n, bits('sew))
++//
++// The result always has vlen elements, the most any register group can hold,
++// so that its length is known when the model is translated to SystemVerilog.
++// Elements num_elem and above are zero; callers only use the first num_elem.
++val read_vreg : forall 'n 'sew 'p, 0 <= 'n <= vlen & is_sew_bitsize('sew) . (int('n), int('sew), int('p), vregidx) -> vector(vlen, bits('sew))
+ function read_vreg(num_elem, SEW, LMUL_pow, vrid) = {
+   let vrid_val = unsigned(vregidx_bits(vrid));
+   let LMUL_pow_reg = if LMUL_pow < 0 then 0 else LMUL_pow;
+@@ -74,10 +78,10 @@ function read_vreg(num_elem, SEW, LMUL_pow, vrid) = {
+   assert(vrid_end <= 32, "Invalid register group: group " ^ dec_str(vrid_val) ^ " ends at " ^ dec_str(vrid_end) ^ " and overflows the largest register number (32).");
+   assert(vrid_val % LMUL == 0, "Invalid register group: group " ^ dec_str(vrid_val) ^ " is not a multiple of its EMUL " ^ dec_str(LMUL) ^ ".");
+ 
+-  var result : vector('n, bits('sew)) = vector_init(zeros());
++  var result : vector(vlen, bits('sew)) = vector_init(zeros('sew));
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
+-    result[i] = read_single_element(SEW, i, vrid);
++  foreach (i from 0 to (sizeof(vlen) - 1)) {
++    if i < num_elem then result[i] = read_single_element(SEW, i, vrid);
+   };
+ 
+   result
+@@ -115,9 +119,10 @@ function write_single_element(EEW, index, vrid, value) = {
+ //           Negative values indicate fractions of a single register, but
+ //           we still require the full register's worth of elements.
+ // vrid:     Index of the first register in the group.
+-// data:     Data of each element.
++// data:     Data of each element.  Only the first num_elem elements are used
++//           (see read_vreg for why the vector has vlen elements).
+ //
+-val write_vreg : forall 'n 'sew, 'n >= 0 & is_sew_bitsize('sew) . (int('n), int('sew), LMUL_pow, vregidx, vector('n, bits('sew))) -> unit
++val write_vreg : forall 'n 'sew, 0 <= 'n <= vlen & is_sew_bitsize('sew) . (int('n), int('sew), LMUL_pow, vregidx, vector(vlen, bits('sew))) -> unit
+ function write_vreg(num_elem, SEW, LMUL_pow, vrid, vec) = {
+   // Number of registers in the group (treating fractional lmul as 0).
+   let group_size = 2 ^ max(LMUL_pow, 0);
+@@ -139,12 +144,21 @@ function write_vreg(num_elem, SEW, LMUL_pow, vrid, vec) = {
+   // In that case the second half of the `vec` array will be ignored.
+   assert(num_elem == group_size * elem_per_reg | num_elem == 2 * group_size * elem_per_reg);
+ 
+-  foreach (reg_in_group from 0 to (group_size - 1)) {
+-    var reg_value : vlenbits = zeros();
+-    foreach (i_elem from 0 to (elem_per_reg - 1)) {
+-      reg_value[(i_elem * SEW) + SEW - 1 .. (i_elem * SEW)] = vec[reg_in_group * elem_per_reg + i_elem];
+-    };
+-    V(vrid + reg_in_group) = reg_value;
++  // The loops run to the largest group size (8) and the largest number of
++  // elements per register (vlen / 8) so that their bounds are constants.
++  foreach (reg_in_group from 0 to 7) {
++    if reg_in_group < group_size then {
++      var reg_value : vlenbits = zeros();
++      foreach (i_elem from 0 to (sizeof(vlen) / 8 - 1)) {
++        if i_elem < elem_per_reg then {
++          let index = reg_in_group * elem_per_reg + i_elem;
++          assert(index < num_elem);
++          let elem : bits('sew) = vec[index];
++          reg_value[(i_elem * SEW) + SEW - 1 .. (i_elem * SEW)] = elem;
++        }
++      };
++      V(vrid + reg_in_group) = reg_value;
++    }
+   }
+ }
+ 
+diff --git a/model/extensions/V/vext_fp_insts.sail b/model/extensions/V/vext_fp_insts.sail
+index 54900a3..fba265e 100644
+--- a/model/extensions/V/vext_fp_insts.sail
++++ b/model/extensions/V/vext_fp_insts.sail
+@@ -54,14 +54,14 @@ function clause execute FVVTYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         FVV_VADD     => fp_add(rm_3b, vs2_val[i], vs1_val[i]),
+@@ -139,14 +139,14 @@ function clause execute FVVMATYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         FVV_VMACC    => fp_muladd(rm_3b, vs1_val[i], vs2_val[i], vd_val[i]),
+@@ -219,14 +219,14 @@ function clause execute FWVVTYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         FWVV_VADD    => fp_add(rm_3b, fp_widen(vs2_val[i]), fp_widen(vs1_val[i])),
+@@ -294,14 +294,14 @@ function clause execute FWVVMATYPE(funct6, vm, vs1, vs2, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         FWVV_VMACC   => fp_muladd(rm_3b, fp_widen(vs1_val[i]), fp_widen(vs2_val[i]), vd_val[i]),
+@@ -365,14 +365,14 @@ function clause execute FWVTYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         FWV_VADD     => fp_add(rm_3b, vs2_val[i], fp_widen(vs1_val[i])),
+@@ -431,13 +431,13 @@ function clause execute VFUNARY0(vm, vs2, vfunary0, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match vfunary0 {
+         FV_CVT_XU_F      => {
+@@ -555,13 +555,13 @@ function clause execute VFWUNARY0(vm, vs2, vfwunary0, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match vfwunary0 {
+         FWV_CVT_XU_F     => {
+@@ -689,13 +689,13 @@ function clause execute VFNUNARY0(vm, vs2, vfnunary0, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vs2_val : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match vfnunary0 {
+         FNV_CVT_XU_F     => {
+@@ -828,13 +828,13 @@ function clause execute VFUNARY1(vm, vs2, vfunary1, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match vfunary1 {
+         FVV_VSQRT      => {
+@@ -909,7 +909,7 @@ function clause execute VFMVFS(vs2, rd) = {
+   let 'n = num_elem;
+   let 'm = SEW;
+ 
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, 0, vs2);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, 0, vs2);
+   match 'm {
+     16 => F_H(rd) = vs2_val[0],
+     32 => F_S(rd) = vs2_val[0],
+@@ -974,13 +974,13 @@ function clause execute FVFTYPE(funct6, vm, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+   let rs1_val : bits('m)             = get_scalar_fp(rs1, 'm);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         VF_VADD          => fp_add(rm_3b, vs2_val[i], rs1_val),
+@@ -1071,13 +1071,13 @@ function clause execute FVFMATYPE(funct6, vm, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+   let rs1_val : bits('m)             = get_scalar_fp(rs1, 'm);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         VF_VMACC    => fp_muladd(rm_3b, rs1_val, vs2_val[i], vd_val[i]),
+@@ -1148,14 +1148,14 @@ function clause execute FWVFTYPE(funct6, vm, vs2, rs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+   let rs1_val : bits('m)             = get_scalar_fp(rs1, 'm);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         FWVF_VADD    => fp_add(rm_3b, fp_widen(vs2_val[i]), fp_widen(rs1_val)),
+@@ -1218,14 +1218,14 @@ function clause execute FWVFMATYPE(funct6, vm, rs1, vs2, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+   let rs1_val : bits('m)             = get_scalar_fp(rs1, 'm);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         FWVF_VMACC   => fp_muladd(rm_3b, fp_widen(rs1_val), fp_widen(vs2_val[i]), vd_val[i]),
+@@ -1288,14 +1288,14 @@ function clause execute FWFTYPE(funct6, vm, vs2, rs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+   let rs1_val : bits('m)             = get_scalar_fp(rs1, 'm);
+-  let vs2_val : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
++  let vs2_val : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         FWF_VADD     => fp_add(rm_3b, vs2_val[i], fp_widen(rs1_val)),
+@@ -1350,12 +1350,12 @@ function clause execute VFMERGE(vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, 0b0, zvreg);
+   let rs1_val : bits('m)             = get_scalar_fp(rs1, 'm);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+-  var result  : vector('n, bits('m)) = vector_init(zeros());
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  var result  : vector(vlen, bits('m)) = vector_init(zeros());
+ 
+   let tail_ag : agtype = get_vtype_vta();
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if i < start_element then {
+       result[i] = vd_val[i]
+     } else if i > end_element | i >= real_num_elem then {
+@@ -1404,12 +1404,12 @@ function clause execute VFMV(rs1, vd) = {
+   let 'm = SEW;
+ 
+   let rs1_val : bits('m)             = get_scalar_fp(rs1, 'm);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, ones());
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, ones());
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then result[i] = rs1_val
+   };
+ 
+@@ -1446,9 +1446,9 @@ function clause execute VFMVSF(rs1, vd) = {
+   let 'm = SEW;
+ 
+   let rs1_val : bits('m)             = get_scalar_fp(rs1, 'm);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, 0, vd);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, 0, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, 0, vd_val, ones());
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, 0, vd_val, ones());
+   var result = initial_result;
+ 
+   // one body element
+@@ -1456,7 +1456,7 @@ function clause execute VFMVSF(rs1, vd) = {
+ 
+   // others treated as tail elements
+   let tail_ag : agtype = get_vtype_vta();
+-  foreach (i from 1 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if 1 <= i & i < num_elem then {
+     result[i] = match tail_ag {
+       UNDISTURBED => vd_val[i],
+       AGNOSTIC    => vd_val[i] // TODO: configuration support
+diff --git a/model/extensions/V/vext_fp_red_insts.sail b/model/extensions/V/vext_fp_red_insts.sail
+index 4d2dc66..64b254a 100644
+--- a/model/extensions/V/vext_fp_red_insts.sail
++++ b/model/extensions/V/vext_fp_red_insts.sail
+@@ -50,13 +50,13 @@ function clause execute RFVVTYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem_vs, vm, zvreg);
+-  let vd_val  : vector('d, bits('m)) = read_vreg(num_elem_vd, SEW, 0, vd);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem_vs, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem_vd, SEW, 0, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem_vs, SEW, LMUL_pow, vs2);
+ 
+   let mask : bits('n) = init_masked_source(num_elem_vs, LMUL_pow, vm_val);
+ 
+   var sum : bits('m) = read_single_element(SEW, 0, vs1); // vs1 regardless of LMUL setting
+-  foreach (i from 0 to (num_elem_vs - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem_vs then {
+     if mask[i] == 0b1 then {
+       sum = match funct6 {
+         // currently ordered/unordered sum reductions do the same operations
+@@ -129,13 +129,13 @@ function clause execute RFWVVTYPE(_funct6, vm, vs2, vs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem_vs, vm, zvreg);
+-  let vd_val  : vector('d, bits('o)) = read_vreg(num_elem_vd, SEW_widen, 0, vd);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem_vs, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem_vd, SEW_widen, 0, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem_vs, SEW, LMUL_pow, vs2);
+ 
+   let mask : bits('n) = init_masked_source(num_elem_vs, LMUL_pow, vm_val);
+ 
+   var sum : bits('o) = read_single_element(SEW_widen, 0, vs1); // vs1 regardless of LMUL setting
+-  foreach (i from 0 to (num_elem_vs - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem_vs then {
+     if mask[i] == 0b1 then {
+       // currently ordered/unordered sum reductions do the same operations
+       sum = fp_add(rm_3b, sum, fp_widen(vs2_val[i]))
+diff --git a/model/extensions/V/vext_fp_vm_insts.sail b/model/extensions/V/vext_fp_vm_insts.sail
+index 7c8471e..01709a5 100644
+--- a/model/extensions/V/vext_fp_vm_insts.sail
++++ b/model/extensions/V/vext_fp_vm_insts.sail
+@@ -48,14 +48,14 @@ function clause execute FVVMTYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+   let vd_val  : bits('n)             = read_vmask(num_elem, 0b0, vd);
+ 
+   let (initial_result, mask) : (bits('n), bits('n)) = init_masked_result_cmp(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let res : bool = match funct6 {
+         FVVM_VMFEQ    => fp_eq(vs2_val[i], vs1_val[i]),
+@@ -120,13 +120,13 @@ function clause execute FVFMTYPE(funct6, vm, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+   let rs1_val : bits('m)             = get_scalar_fp(rs1, 'm);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+   let vd_val  : bits('n)             = read_vmask(num_elem, 0b0, vd);
+ 
+   let (initial_result, mask) : (bits('n), bits('n)) = init_masked_result_cmp(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let res : bool = match funct6 {
+         VFM_VMFEQ    => fp_eq(vs2_val[i], rs1_val),
+diff --git a/model/extensions/V/vext_mask_insts.sail b/model/extensions/V/vext_mask_insts.sail
+index a02c44a..f822e39 100644
+--- a/model/extensions/V/vext_mask_insts.sail
++++ b/model/extensions/V/vext_mask_insts.sail
+@@ -46,7 +46,7 @@ function clause execute MMTYPE(funct6, vs2, vs1, vd) = {
+   let (initial_result, mask) : (bits('n), bits('n)) = init_masked_result_carry(num_elem, SEW, 0, vd_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         MM_VMAND     => (vs2_val & vs1_val)[i],
+@@ -164,7 +164,7 @@ function clause execute VMSBF_M(vm, vs2, vd) = {
+   var result = initial_result;
+ 
+   var found_elem : bool = false;
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       if vs2_val[i] == 0b1 then found_elem = true;
+       result[i] = bool_to_bit(not(found_elem))
+@@ -205,7 +205,7 @@ function clause execute VMSIF_M(vm, vs2, vd) = {
+   var result = initial_result;
+ 
+   var found_elem : bool = false;
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = bool_to_bit(not(found_elem));
+       if vs2_val[i] == 0b1 then found_elem = true
+@@ -246,7 +246,7 @@ function clause execute VMSOF_M(vm, vs2, vd) = {
+   var result = initial_result;
+ 
+   var found_elem : bool = false;
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       if (vs2_val[i] == 0b1) & not(found_elem) then {
+         result[i] = 0b1;
+@@ -289,13 +289,13 @@ function clause execute VIOTA_M(vm, vs2, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+   let vs2_val : bits('n)             = read_vmask(num_elem, 0b0, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+   var sum : int = 0;
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = to_bits_unsafe(SEW, sum);
+       if vs2_val[i] == 0b1 then sum = sum + 1
+@@ -330,12 +330,12 @@ function clause execute VID_V(vm, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then result[i] = to_bits_unsafe(SEW, i)
+   };
+ 
+diff --git a/model/extensions/V/vext_mem_insts.sail b/model/extensions/V/vext_mem_insts.sail
+index a315201..66d521c 100644
+--- a/model/extensions/V/vext_mem_insts.sail
++++ b/model/extensions/V/vext_mem_insts.sail
+@@ -72,12 +72,12 @@ function clause execute VLSEGTYPE(nf, vm, rs1, width, vd) = {
+ 
+   let 'm = nf * load_width_bytes * 8;
+   let 'n = num_elem;
+-  let (result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, 'm, EMUL_pow, vd_seg, vm_val);
++  let (result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, 'm, EMUL_pow, vd_seg, vm_val);
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then { // active segments
+       set_vstart(to_bits(i));
+-      foreach (j from 0 to (nf - 1)) {
++      foreach (j from 0 to (8 - 1)) if j < nf then {
+         let elem_offset = (i * nf + j) * load_width_bytes;
+         match vmem_read(rs1, to_bits_unsafe(xlen, elem_offset), load_width_bytes, Load(Vector), false, false, false) {
+           Ok(elem) => write_single_element(load_width_bytes * 8, i, vregidx_offset(vd, to_bits_unsafe(5, j * EMUL_reg)), elem),
+@@ -85,7 +85,7 @@ function clause execute VLSEGTYPE(nf, vm, rs1, width, vd) = {
+         }
+       }
+     } else { // prestart, masked or tail segments
+-      foreach (j from 0 to (nf - 1)) {
++      foreach (j from 0 to (8 - 1)) if j < nf then {
+         let skipped_elem = (result[i] >> (j * load_width_bytes * 8))[(load_width_bytes * 8 - 1) .. 0];
+         write_single_element(load_width_bytes * 8, i, vregidx_offset(vd, to_bits_unsafe(5, j * EMUL_reg)), skipped_elem)
+       }
+@@ -130,13 +130,13 @@ function clause execute VLSEGFFTYPE(nf, vm, rs1, width, vd) = {
+ 
+   let 'm = nf * load_width_bytes * 8;
+   let 'n = num_elem;
+-  let (result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, nf * load_width_bytes * 8, EMUL_pow, vd_seg, vm_val);
++  let (result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, nf * load_width_bytes * 8, EMUL_pow, vd_seg, vm_val);
+ 
+   var trimmed : bool = false;
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if not(trimmed) then {
+       if mask[i] == 0b1 then { // active segments
+-        foreach (j from 0 to (nf - 1)) {
++        foreach (j from 0 to (8 - 1)) if j < nf then {
+           let elem_offset = (i * nf + j) * load_width_bytes;
+           match vmem_read(rs1, to_bits_unsafe(xlen, elem_offset), load_width_bytes, Load(Vector), false, false, false) {
+             Ok(elem) => write_single_element(load_width_bytes * 8, i, vregidx_offset(vd, to_bits_unsafe(5, j * EMUL_reg)), elem),
+@@ -158,7 +158,7 @@ function clause execute VLSEGFFTYPE(nf, vm, rs1, width, vd) = {
+           }
+         }
+       } else { // prestart, masked or tail segments
+-        foreach (j from 0 to (nf - 1)) {
++        foreach (j from 0 to (8 - 1)) if j < nf then {
+           let skipped_elem = (result[i] >> (j * load_width_bytes * 8))[(load_width_bytes * 8 - 1) .. 0];
+           write_single_element(load_width_bytes * 8, i, vregidx_offset(vd, to_bits_unsafe(5, j * EMUL_reg)), skipped_elem)
+         }
+@@ -166,7 +166,7 @@ function clause execute VLSEGFFTYPE(nf, vm, rs1, width, vd) = {
+     } else {
+       // if vl is trimmed, elements past the new vl are treated as tail elements
+       if tail_ag == AGNOSTIC then {
+-        foreach (j from 0 to (nf - 1)) {
++        foreach (j from 0 to (8 - 1)) if j < nf then {
+           let skipped_elem = (vd_seg[i] >> (j * load_width_bytes * 8))[(load_width_bytes * 8 - 1) .. 0];
+           write_single_element(load_width_bytes * 8, i, vregidx_offset(vd, to_bits_unsafe(5, j * EMUL_reg)), skipped_elem)
+         }
+@@ -216,10 +216,10 @@ function clause execute VSSEGTYPE(nf, vm, rs1, width, vs3) = {
+   let 'n = num_elem;
+   let mask : bits('n) = init_masked_source(num_elem, EMUL_pow, vm_val);
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then { // active segments
+       set_vstart(to_bits(i));
+-      foreach (j from 0 to (nf - 1)) {
++      foreach (j from 0 to (8 - 1)) if j < nf then {
+         let elem_offset = (i * nf + j) * load_width_bytes;
+         let vs = vregidx_offset(vs3, to_bits_unsafe(5, j * EMUL_reg));
+         let data = read_single_element(load_width_bytes * 8, i, vs);
+@@ -270,12 +270,12 @@ function clause execute VLSSEGTYPE(nf, vm, rs2, rs1, width, vd) = {
+ 
+   let 'm = nf * load_width_bytes * 8;
+   let 'n = num_elem;
+-  let (result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, nf * load_width_bytes * 8, EMUL_pow, vd_seg, vm_val);
++  let (result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, nf * load_width_bytes * 8, EMUL_pow, vd_seg, vm_val);
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then { // active segments
+       set_vstart(to_bits(i));
+-      foreach (j from 0 to (nf - 1)) {
++      foreach (j from 0 to (8 - 1)) if j < nf then {
+         let elem_offset = i * rs2_val + j * load_width_bytes;
+         match vmem_read(rs1, to_bits_unsafe(xlen, elem_offset), load_width_bytes, Load(Vector), false, false, false) {
+           Ok(elem) => write_single_element(load_width_bytes * 8, i, vregidx_offset(vd, to_bits_unsafe(5, j * EMUL_reg)), elem),
+@@ -283,7 +283,7 @@ function clause execute VLSSEGTYPE(nf, vm, rs2, rs1, width, vd) = {
+         }
+       }
+     } else { // prestart, masked or tail segments
+-      foreach (j from 0 to (nf - 1)) {
++      foreach (j from 0 to (8 - 1)) if j < nf then {
+         let skipped_elem = (result[i] >> (j * load_width_bytes * 8))[(load_width_bytes * 8 - 1) .. 0];
+         write_single_element(load_width_bytes * 8, i, vregidx_offset(vd, to_bits_unsafe(5, j * EMUL_reg)), skipped_elem)
+       }
+@@ -332,10 +332,10 @@ function clause execute VSSSEGTYPE(nf, vm, rs2, rs1, width, vs3) = {
+   let 'n = num_elem;
+   let mask : bits('n) = init_masked_source(num_elem, EMUL_pow, vm_val);
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then { // active segments
+       set_vstart(to_bits(i));
+-      foreach (j from 0 to (nf - 1)) {
++      foreach (j from 0 to (8 - 1)) if j < nf then {
+         let elem_offset = i * rs2_val + j * load_width_bytes;
+         let vs = vregidx_offset(vs3, to_bits_unsafe(5, j * EMUL_reg));
+         let data = read_single_element(load_width_bytes * 8, i, vs);
+@@ -394,14 +394,14 @@ function clause execute VLXSEGTYPE(nf, vm, vs2, rs1, width, vd, _mop) = {
+ 
+   let 'm = nf * EEW_data_bytes * 8;
+   let 'n = num_elem;
+-  let (result, mask) : (vector('n, bits('m)), bits('n)) =
++  let (result, mask) : (vector(vlen, bits('m)), bits('n)) =
+     init_masked_result(num_elem, nf * EEW_data_bytes * 8, EMUL_data_pow, vd_seg, vm_val);
+ 
+   // As mentioned above, currently mop = 1 (unordered) or 3 (ordered) do the same operations.
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then { // active segments
+       set_vstart(to_bits(i));
+-      foreach (j from 0 to (nf - 1)) {
++      foreach (j from 0 to (8 - 1)) if j < nf then {
+         let elem_offset : int = unsigned(vs2_val[i]) + j * EEW_data_bytes;
+         match vmem_read(rs1, to_bits_unsafe(xlen, elem_offset), EEW_data_bytes, Load(Vector), false, false, false) {
+           Ok(elem) => write_single_element(EEW_data_bytes * 8, i, vregidx_offset(vd, to_bits_unsafe(5, j * EMUL_data_reg)), elem),
+@@ -409,7 +409,7 @@ function clause execute VLXSEGTYPE(nf, vm, vs2, rs1, width, vd, _mop) = {
+         }
+       }
+     } else { // prestart, masked or tail segments
+-      foreach (j from 0 to (nf - 1)) {
++      foreach (j from 0 to (8 - 1)) if j < nf then {
+         let skipped_elem = (result[i] >> (j * EEW_data_bytes * 8))[(EEW_data_bytes * 8 - 1) .. 0];
+         write_single_element(EEW_data_bytes * 8, i, vregidx_offset(vd, to_bits_unsafe(5, j * EMUL_data_reg)), skipped_elem)
+       }
+@@ -462,10 +462,10 @@ function clause execute VSXSEGTYPE(nf, vm, vs2, rs1, width, vs3, _mop) = {
+   let mask : bits('n) = init_masked_source(num_elem, EMUL_data_pow, vm_val);
+ 
+   // As mentioned above, currently mop = 1 (unordered) or 3 (ordered) do the same operations.
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then { // active segments
+       set_vstart(to_bits(i));
+-      foreach (j from 0 to (nf - 1)) {
++      foreach (j from 0 to (8 - 1)) if j < nf then {
+         let elem_offset : int = unsigned(vs2_val[i]) + j * EEW_data_bytes;
+         let vs = vregidx_offset(vs3, to_bits_unsafe(5, j * EMUL_data_reg));
+         let data = read_single_element(EEW_data_bytes * 8, i, vs);
+@@ -512,7 +512,7 @@ function clause execute VLRETYPE(nf, rs1, width, vd) = {
+   var cur_elem  : int = start_element;
+ 
+   if elem_to_align > 0 then {
+-    foreach (i from elem_to_align to (elem_per_reg - 1)) {
++    foreach (i from 0 to (sizeof(vlen) / 8 - 1)) if elem_to_align <= i & i < elem_per_reg then {
+       set_vstart(to_bits_unsafe(16, cur_elem));
+       let elem_offset = cur_elem * load_width_bytes;
+       match vmem_read(rs1, to_bits_unsafe(xlen, elem_offset), load_width_bytes, Load(Vector), false, false, false) {
+@@ -524,8 +524,8 @@ function clause execute VLRETYPE(nf, rs1, width, vd) = {
+     cur_field = cur_field + 1
+   };
+ 
+-  foreach (j from cur_field to (nf - 1)) {
+-    foreach (i from 0 to (elem_per_reg - 1)) {
++  foreach (j from 0 to (8 - 1)) if cur_field <= j & j < nf then {
++    foreach (i from 0 to (sizeof(vlen) / 8 - 1)) if i < elem_per_reg then {
+       set_vstart(to_bits_unsafe(16, cur_elem));
+       let elem_offset = cur_elem * load_width_bytes;
+       match vmem_read(rs1, to_bits_unsafe(xlen, elem_offset), load_width_bytes, Load(Vector), false, false, false) {
+@@ -568,7 +568,7 @@ function clause execute VSRETYPE(nf, rs1, vs3) = {
+   var cur_elem  : int = start_element;
+ 
+   if elem_to_align > 0 then {
+-    foreach (i from elem_to_align to (elem_per_reg - 1)) {
++    foreach (i from 0 to (sizeof(vlen) / 8 - 1)) if elem_to_align <= i & i < elem_per_reg then {
+       set_vstart(to_bits_unsafe(16, cur_elem));
+       let elem_offset : int = cur_elem * load_width_bytes;
+       let vs = vregidx_offset(vs3, to_bits_unsafe(5, cur_field));
+@@ -583,9 +583,9 @@ function clause execute VSRETYPE(nf, rs1, vs3) = {
+     cur_field = cur_field + 1
+   };
+ 
+-  foreach (j from cur_field to (nf - 1)) {
++  foreach (j from 0 to (8 - 1)) if cur_field <= j & j < nf then {
+     let vs3_val = read_vreg(elem_per_reg, load_width_bytes * 8, 0, vregidx_offset(vs3, to_bits_unsafe(5, j)));
+-    foreach (i from 0 to (elem_per_reg - 1)) {
++    foreach (i from 0 to (sizeof(vlen) / 8 - 1)) if i < elem_per_reg then {
+       set_vstart(to_bits_unsafe(16, cur_elem));
+       let elem_offset = cur_elem * load_width_bytes;
+       match vmem_write(rs1, to_bits_unsafe(xlen, elem_offset), load_width_bytes, vs3_val[i], Store(Vector), false, false, false) {
+@@ -628,9 +628,9 @@ function clause execute VMTYPE(rs1, vd_or_vs3, op) = {
+   assert(evl >= 0);
+   let start_element = get_start_element();
+   let 'n = num_elem;
+-  let vd_or_vs3_val : vector('n, bits(8)) = read_vreg(num_elem, 8, 0, vd_or_vs3);
++  let vd_or_vs3_val : vector(vlen, bits(8)) = read_vreg(num_elem, 8, 0, vd_or_vs3);
+ 
+-  foreach (i from start_element to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if start_element <= i & i < num_elem then {
+     if i < evl then { // active elements
+       set_vstart(to_bits(i));
+       if op == VLM then { // load
+diff --git a/model/extensions/V/vext_red_insts.sail b/model/extensions/V/vext_red_insts.sail
+index 9601d6a..ab1fdad 100644
+--- a/model/extensions/V/vext_red_insts.sail
++++ b/model/extensions/V/vext_red_insts.sail
+@@ -49,13 +49,13 @@ function clause execute RIVVTYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem_vs, vm, zvreg);
+-  let vd_val  : vector('d, bits('o)) = read_vreg(num_elem_vd, SEW_widen, 0, vd);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem_vs, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem_vd, SEW_widen, 0, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem_vs, SEW, LMUL_pow, vs2);
+ 
+   let mask : bits('n) = init_masked_source(num_elem_vs, LMUL_pow, vm_val);
+ 
+   var sum : bits('o) = read_single_element(SEW_widen, 0, vs1); // vs1 regardless of LMUL setting
+-  foreach (i from 0 to (num_elem_vs - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem_vs then {
+     if mask[i] == 0b1 then {
+       let elem : bits('o) = match funct6 {
+         IVV_VWREDSUMU  => to_bits_unsafe(SEW_widen, unsigned(vs2_val[i])),
+@@ -119,13 +119,13 @@ function clause execute RMVVTYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem_vs, vm, zvreg);
+-  let vd_val  : vector('d, bits('m)) = read_vreg(num_elem_vd, SEW, 0, vd);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem_vs, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem_vd, SEW, 0, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem_vs, SEW, LMUL_pow, vs2);
+ 
+   let mask : bits('n) = init_masked_source(num_elem_vs, LMUL_pow, vm_val);
+ 
+   var sum : bits('m) = read_single_element(SEW, 0, vs1); // vs1 regardless of LMUL setting
+-  foreach (i from 0 to (num_elem_vs - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem_vs then {
+     if mask[i] == 0b1 then {
+       sum = match funct6 {
+         MVV_VREDSUM   => sum + vs2_val[i],
+diff --git a/model/extensions/V/vext_utils_insts.sail b/model/extensions/V/vext_utils_insts.sail
+index 7fe2fd7..44ee725 100644
+--- a/model/extensions/V/vext_utils_insts.sail
++++ b/model/extensions/V/vext_utils_insts.sail
+@@ -404,20 +404,23 @@ function get_end_element() -> int = unsigned(vl) - 1
+ //   vector1 is the result vector with values applied to masked elements
+ //   vector2 is a "mask" vector that is true for an element if the corresponding element
+ //     in the result vector should be updated by the calling instruction
+-val init_masked_result : forall 'n 'm 'p, 'n >= 0 . (int('n), int('m), int('p), vector('n, bits('m)), bits('n)) -> (vector('n, bits('m)), bits('n))
++val init_masked_result : forall 'n 'm 'p, 0 <= 'n <= vlen & 'm > 0 . (int('n), int('m), int('p), vector(vlen, bits('m)), bits('n)) -> (vector(vlen, bits('m)), bits('n))
+ function init_masked_result(num_elem, _EEW, LMUL_pow, vd_val, vm_val) = {
+   let start_element = get_start_element();
+   let end_element   = get_end_element();
+   let tail_ag : agtype = get_vtype_vta();
+   let mask_ag : agtype = get_vtype_vma();
+   var mask : bits('n) = undefined;
+-  var result : vector('n, bits('m)) = undefined;
++  // Not undefined: the SystemVerilog backend builds undefined vectors with a
++  // run-time length.  Only active elements keep this value, and the caller
++  // overwrites all of those.
++  var result : vector(vlen, bits('m)) = vector_init(zeros('m));
+ 
+   // Determine the actual number of elements when lmul < 1
+   let real_num_elem = if LMUL_pow >= 0 then num_elem else num_elem / (2 ^ (0 - LMUL_pow));
+   assert(num_elem >= real_num_elem);
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if i < start_element then {
+       // Prestart elements defined by vstart
+       result[i] = vd_val[i];
+@@ -466,7 +469,7 @@ function init_masked_source(num_elem, LMUL_pow, vm_val) = {
+   let real_num_elem = if LMUL_pow >= 0 then num_elem else num_elem / (2 ^ (0 - LMUL_pow));
+   assert(num_elem >= real_num_elem);
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if i < start_element then {
+       // Prestart elements defined by vstart
+       mask[i] = 0b0
+@@ -501,7 +504,7 @@ function init_masked_result_carry(num_elem, _EEW, LMUL_pow, vd_val) = {
+   let real_num_elem = if LMUL_pow >= 0 then num_elem else num_elem / (2 ^ (0 - LMUL_pow));
+   assert(num_elem >= real_num_elem);
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if i < start_element then {
+       // Prestart elements defined by vstart
+       result[i] = vd_val[i];
+@@ -538,7 +541,7 @@ function init_masked_result_cmp(num_elem, _EEW, LMUL_pow, vd_val, vm_val) = {
+   let real_num_elem = if LMUL_pow >= 0 then num_elem else num_elem / (2 ^ (0 - LMUL_pow));
+   assert(num_elem >= real_num_elem);
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if i < start_element then {
+       // Prestart elements defined by vstart
+       result[i] = vd_val[i];
+@@ -572,17 +575,18 @@ function init_masked_result_cmp(num_elem, _EEW, LMUL_pow, vd_val, vm_val) = {
+ // For vector load/store segment instructions:
+ // Read multiple register groups and concatenate them in parallel
+ // The whole segments with the same element index are combined together
+-val read_vreg_seg : forall 'n 'm 'p 'q, 'n >= 0 & is_sew_bitsize('m) & nfields_range('q). (int('n), int('m), int('p), int('q), vregidx) -> vector('n, bits('q * 'm))
++val read_vreg_seg : forall 'n 'm 'p 'q, 0 <= 'n <= vlen & is_sew_bitsize('m) & nfields_range('q). (int('n), int('m), int('p), int('q), vregidx) -> vector(vlen, bits('q * 'm))
+ function read_vreg_seg(num_elem, SEW, LMUL_pow, nf, vrid) = {
+   let LMUL_reg : int = if LMUL_pow <= 0 then 1 else 2 ^ LMUL_pow;
+-  var vreg_list : vector('q, vector('n, bits('m))) = vector_init(vector_init(zeros()));
+-  var result : vector('n, bits('q * 'm)) = vector_init(zeros());
+-  foreach (j from 0 to (nf - 1)) {
++  var vreg_list : vector(8, vector(vlen, bits('m))) = vector_init(vector_init(zeros('m)));
++  let 'w = nf * SEW;
++  var result : vector(vlen, bits('w)) = vector_init(zeros('w));
++  foreach (j from 0 to (8 - 1)) if j < nf then {
+     vreg_list[j] = read_vreg(num_elem, SEW, LMUL_pow, vregidx_offset(vrid, to_bits_unsafe(5, j * LMUL_reg)));
+   };
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     result[i] = zeros('q * 'm);
+-    foreach (j from 0 to (nf - 1)) {
++    foreach (j from 0 to (8 - 1)) if j < nf then {
+       result[i] = result[i] | (zero_extend(vreg_list[j][i]) << (j * 'm))
+     }
+   };
+diff --git a/model/extensions/V/vext_vm_insts.sail b/model/extensions/V/vext_vm_insts.sail
+index be22deb..3e130c2 100644
+--- a/model/extensions/V/vext_vm_insts.sail
++++ b/model/extensions/V/vext_vm_insts.sail
+@@ -44,14 +44,14 @@ function clause execute VVMTYPE(funct6, vs2, vs1, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n)             = read_vmask_carry(num_elem, 0b0, zvreg);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+   let vd_val  : bits('n)             = read_vmask(num_elem, 0b0, vd);
+ 
+   let (initial_result, mask) : (bits('n), bits('n)) = init_masked_result_carry(num_elem, SEW, LMUL_pow, vd_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let res : bool = match funct6 {
+         VVM_VMADC    => unsigned(vs2_val[i]) + unsigned(vs1_val[i]) + (if vm_val[i] == 0b1 then 1 else 0) > 2 ^ SEW - 1,
+@@ -104,14 +104,14 @@ function clause execute VVMCTYPE(funct6, vs2, vs1, vd) = {
+   let 'n = num_elem;
+   let 'm = SEW;
+ 
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+   let vd_val  : bits('n)             = read_vmask(num_elem, 0b0, vd);
+ 
+   let (initial_result, mask) : (bits('n), bits('n)) = init_masked_result_carry(num_elem, SEW, LMUL_pow, vd_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let res : bool = match funct6 {
+         VVMC_VMADC    => unsigned(vs2_val[i]) + unsigned(vs1_val[i]) > 2 ^ SEW - 1,
+@@ -171,14 +171,14 @@ function clause execute VVMSTYPE(funct6, vs2, vs1, vd) = {
+   let vec_trues : bits('n) = ones();
+ 
+   let vm_val  : bits('n)             = read_vmask_carry(num_elem, 0b0, zvreg);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vec_trues);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vec_trues);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         VVMS_VADC     => to_bits_unsafe(SEW, unsigned(vs2_val[i]) + unsigned(vs1_val[i]) + (if vm_val[i] == 0b1 then 1 else 0)),
+@@ -235,14 +235,14 @@ function clause execute VVCMPTYPE(funct6, vm, vs2, vs1, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+   let vd_val  : bits('n)             = read_vmask(num_elem, 0b0, vd);
+ 
+   let (initial_result, mask) : (bits('n), bits('n)) = init_masked_result_cmp(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let res : bool = match funct6 {
+         VVCMP_VMSEQ    => vs2_val[i] == vs1_val[i],
+@@ -305,13 +305,13 @@ function clause execute VXMTYPE(funct6, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask_carry(num_elem, 0b0, zvreg);
+   let rs1_val : bits('m)             = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+   let vd_val  : bits('n)             = read_vmask(num_elem, 0b0, vd);
+ 
+   let (initial_result, mask) : (bits('n), bits('n)) = init_masked_result_carry(num_elem, SEW, LMUL_pow, vd_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let res : bool = match funct6 {
+         VXM_VMADC    => unsigned(vs2_val[i]) + unsigned(rs1_val) + (if vm_val[i] == 0b1 then 1 else 0) > 2 ^ SEW - 1,
+@@ -362,13 +362,13 @@ function clause execute VXMCTYPE(funct6, vs2, rs1, vd) = {
+   let 'm = SEW;
+ 
+   let rs1_val : bits('m)             = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+   let vd_val  : bits('n)             = read_vmask(num_elem, 0b0, vd);
+ 
+   let (initial_result, mask) : (bits('n), bits('n)) = init_masked_result_carry(num_elem, SEW, LMUL_pow, vd_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let res : bool = match funct6 {
+         VXMC_VMADC    => unsigned(vs2_val[i]) + unsigned(rs1_val) > 2 ^ SEW - 1,
+@@ -427,13 +427,13 @@ function clause execute VXMSTYPE(funct6, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask_carry(num_elem, 0b0, zvreg);
+   let rs1_val : bits('m)             = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vec_trues);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vec_trues);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         VXMS_VADC     => to_bits_unsafe(SEW, unsigned(vs2_val[i]) + unsigned(rs1_val) + (if vm_val[i] == 0b1 then 1 else 0)),
+@@ -491,13 +491,13 @@ function clause execute VXCMPTYPE(funct6, vm, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+   let rs1_val : bits('m)             = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+   let vd_val  : bits('n)             = read_vmask(num_elem, 0b0, vd);
+ 
+   let (initial_result, mask) : (bits('n), bits('n)) = init_masked_result_cmp(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let res : bool = match funct6 {
+         VXCMP_VMSEQ    => vs2_val[i] == rs1_val,
+@@ -563,13 +563,13 @@ function clause execute VIMTYPE(funct6, vs2, simm, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask_carry(num_elem, 0b0, zvreg);
+   let imm_val : bits('m)             = sign_extend(simm);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+   let vd_val  : bits('n)             = read_vmask(num_elem, 0b0, vd);
+ 
+   let (initial_result, mask) : (bits('n), bits('n)) = init_masked_result_carry(num_elem, SEW, LMUL_pow, vd_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let res : bool = match funct6 {
+         VIM_VMADC    => unsigned(vs2_val[i]) + unsigned(imm_val) + (if vm_val[i] == 0b1 then 1 else 0) > 2 ^ SEW - 1
+@@ -617,13 +617,13 @@ function clause execute VIMCTYPE(funct6, vs2, simm, vd) = {
+   let 'm = SEW;
+ 
+   let imm_val : bits('m)             = sign_extend(simm);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+   let vd_val  : bits('n)             = read_vmask(num_elem, 0b0, vd);
+ 
+   let (initial_result, mask) : (bits('n), bits('n)) = init_masked_result_carry(num_elem, SEW, LMUL_pow, vd_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let res : bool = match funct6 {
+         VIMC_VMADC    => unsigned(vs2_val[i]) + unsigned(imm_val) > 2 ^ SEW - 1
+@@ -679,13 +679,13 @@ function clause execute VIMSTYPE(funct6, vs2, simm, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask_carry(num_elem, 0b0, zvreg);
+   let imm_val : bits('m)             = sign_extend(simm);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vec_trues);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vec_trues);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         VIMS_VADC     => to_bits_unsafe(SEW, unsigned(vs2_val[i]) + unsigned(imm_val) + (if vm_val[i] == 0b1 then 1 else 0))
+@@ -739,13 +739,13 @@ function clause execute VICMPTYPE(funct6, vm, vs2, simm, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+   let imm_val : bits('m)             = sign_extend(simm);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+   let vd_val  : bits('n)             = read_vmask(num_elem, 0b0, vd);
+ 
+   let (initial_result, mask) : (bits('n), bits('n)) = init_masked_result_cmp(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let res : bool = match funct6 {
+         VICMP_VMSEQ    => vs2_val[i] == imm_val,
+diff --git a/model/extensions/Zvabd/zvabd_insts.sail b/model/extensions/Zvabd/zvabd_insts.sail
+index f276be4..acbaf9f 100644
+--- a/model/extensions/Zvabd/zvabd_insts.sail
++++ b/model/extensions/Zvabd/zvabd_insts.sail
+@@ -40,14 +40,14 @@ function clause execute ZVABD_VV(funct6, vm, vs2, vs1, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         VABD  => to_bits(SEW, abs_int(signed(vs2_val[i]) - signed(vs1_val[i]))),
+@@ -92,13 +92,13 @@ function clause execute ZVABD_VX(funct6, vm, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+   let rs1_val : bits('m)             = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         VABD  => to_bits(SEW, abs_int(signed(vs2_val[i]) - signed(rs1_val))),
+@@ -166,14 +166,14 @@ function clause execute ZVWABDA_VV(funct6, vm, vs2, vs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         VWABDA  => {
+@@ -234,14 +234,14 @@ function clause execute ZVWABDA_VX(funct6, vm, vs2, rs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+   let rs1_val : bits('m)             = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = match funct6 {
+         VWABDA  => {
+diff --git a/model/extensions/Zvt/zvt_core.sail b/model/extensions/Zvt/zvt_core.sail
+index aab3331..7c768ee 100644
+--- a/model/extensions/Zvt/zvt_core.sail
++++ b/model/extensions/Zvt/zvt_core.sail
+@@ -278,18 +278,35 @@ type zvt_vrf = vector(32, vlenbits)
+ function zvt_low_mask(w : int) -> bits(64) =
+   if w >= 64 then ones() else if w <= 0 then zeros() else sail_shiftright(ones() : bits(64), 64 - w)
+ 
+-// The w-bit field of x at bit lo, zero-extended to 64 bits.
+-val zvt_extract : forall 'n, 'n >= 0. (bits('n), int, int) -> bits(64)
+-function zvt_extract(x, lo, w) = {
++// The w-bit field of x at bit lo, zero-extended to 64 bits.  One copy per
++// operand width (tile and vector register) rather than one generic in the
++// width: SV generation turns a generic bits('n) into a runtime-width value
++// capped at --sv-bits-size, which a 2048-bit tile exceeds.  For the same
++// reason the tile copies use truncate and sail_zero_extend (externs) rather
++// than sail_mask, a Sail function generic in its argument's width.  The
++// vector-register copies keep sail_mask: VLEN is not known to be at least 64
++// here, and VLEN-bit values fit --sv-bits-size.
++function zvt_extract_tile(x : tilebits, lo : int, w : int) -> bits(64) = {
++  assert(lo >= 0, "zvt_extract: negative offset");
++  truncate(sail_shiftright(x, lo), 64) & zvt_low_mask(w)
++}
++
++function zvt_extract_vreg(x : vlenbits, lo : int, w : int) -> bits(64) = {
+   assert(lo >= 0, "zvt_extract: negative offset");
+   sail_mask(64, sail_shiftright(x, lo)) & zvt_low_mask(w)
+ }
+ 
+-// x with its w-bit field at bit lo replaced by the low w bits of v.
+-val zvt_insert : forall 'n, 'n >= 0. (bits('n), int, int, bits(64)) -> bits('n)
+-function zvt_insert(x, lo, w, v) = {
++// x with its w-bit field at bit lo replaced by the low w bits of v; one copy
++// per operand width, as for extract.
++function zvt_insert_tile(x : tilebits, lo : int, w : int, v : bits(64)) -> tilebits = {
++  assert(lo >= 0, "zvt_insert: negative offset");
++  let m : tilebits = sail_shiftleft(sail_zero_extend(zvt_low_mask(w), length(x)), lo);
++  (x & ~(m)) | sail_shiftleft(sail_zero_extend(v & zvt_low_mask(w), length(x)), lo)
++}
++
++function zvt_insert_vreg(x : vlenbits, lo : int, w : int, v : bits(64)) -> vlenbits = {
+   assert(lo >= 0, "zvt_insert: negative offset");
+-  let m = sail_shiftleft(sail_mask(length(x), zvt_low_mask(w)), lo);
++  let m : vlenbits = sail_shiftleft(sail_mask(length(x), zvt_low_mask(w)), lo);
+   (x & ~(m)) | sail_shiftleft(sail_mask(length(x), v & zvt_low_mask(w)), lo)
+ }
+ 
+@@ -300,7 +317,7 @@ function zvt_tile_read(tl : zvt_tiles, tew : int, tile : int, row : int, col : i
+   let off = zvt_punning(tile, row, col, tew);
+   let p = zvt_phys_tile(off);
+   assert(0 <= p & p < 16, "zvt_tile_read: tile out of range");
+-  zvt_extract(tl[p], 8 * zvt_phys_byte(off), tew)
++  zvt_extract_tile(tl[p], 8 * zvt_phys_byte(off), tew)
+ }
+ 
+ // tile_write: tile storage with element (row, col) set to the low tew bits
+@@ -310,7 +327,7 @@ function zvt_tile_write(tl : zvt_tiles, tew : int, tile : int, row : int, col :
+   let off = zvt_punning(tile, row, col, tew);
+   let p = zvt_phys_tile(off);
+   assert(0 <= p & p < 16, "zvt_tile_write: tile out of range");
+-  [tl with p = zvt_insert(tl[p], 8 * zvt_phys_byte(off), tew, v)]
++  [tl with p = zvt_insert_tile(tl[p], 8 * zvt_phys_byte(off), tew, v)]
+ }
+ 
+ // vreg_off: the byte offset of element i of the eew-wide view of the group
+@@ -326,7 +343,7 @@ function zvt_vreg_read(vr : zvt_vrf, w : int, v : int, i : int) -> bits(64) = {
+   let off = zvt_vreg_off(w, v, i);
+   let r = zvt_div(off, vb);
+   assert(0 <= r & r < 32, "zvt_vreg_read: register out of range");
+-  zvt_extract(vr[r], 8 * zvt_mod(off, vb), w)
++  zvt_extract_vreg(vr[r], 8 * zvt_mod(off, vb), w)
+ }
+ 
+ // operand_row_reg: the base register of row k of an A or B operand
+@@ -356,7 +373,8 @@ function zvt_ext_int(sgn : bool, x : bits(8)) -> int =
+ function zvt_int_dot_acc(sa : bool, sb : bool, c : bits(32), vr : zvt_vrf, km : int,
+                          vs2 : int, vs1 : int, tk : int, i : int, j : int) -> bits(32) = {
+   var acc : bits(32) = c;
+-  foreach (k from 0 to (tk - 1)) {
++  assert(tk <= 8, "tk is a 3-bit field");
++  foreach (k from 0 to 7) if k < tk then {
+     let a : bits(8) = zvt_gather_elem(vr, 8, km, vs2, k, i)[7 .. 0];
+     let b : bits(8) = zvt_gather_elem(vr, 8, km, vs1, k, j)[7 .. 0];
+     acc = acc + to_bits_truncate(32, zvt_ext_int(sa, a) * zvt_ext_int(sb, b));
+@@ -376,7 +394,8 @@ function zvt_prod_acc32(frm : bits(3), c : bits(32), vr : zvt_vrf, km : int,
+                         vs2 : int, vs1 : int, tk : int, i : int, j : int) -> (bits(32), bits(5)) = {
+   var acc : bits(32) = c;
+   var fl : bits(5) = zeros();
+-  foreach (k from 0 to (tk - 1)) {
++  assert(tk <= 8, "tk is a 3-bit field");
++  foreach (k from 0 to 7) if k < tk then {
+     let a : bits(32) = zvt_gather_elem(vr, 32, km, vs2, k, i)[31 .. 0];
+     let b : bits(32) = zvt_gather_elem(vr, 32, km, vs1, k, j)[31 .. 0];
+     let (fl1, m) = riscv_f32Mul(frm, a, b);
+@@ -392,7 +411,8 @@ function zvt_prod_acc64(frm : bits(3), c : bits(64), vr : zvt_vrf, km : int,
+                         vs2 : int, vs1 : int, tk : int, i : int, j : int) -> (bits(64), bits(5)) = {
+   var acc : bits(64) = c;
+   var fl : bits(5) = zeros();
+-  foreach (k from 0 to (tk - 1)) {
++  assert(tk <= 8, "tk is a 3-bit field");
++  foreach (k from 0 to 7) if k < tk then {
+     let a = zvt_gather_elem(vr, 64, km, vs2, k, i);
+     let b = zvt_gather_elem(vr, 64, km, vs1, k, j);
+     let (fl1, m) = riscv_f64Mul(frm, a, b);
+@@ -506,8 +526,8 @@ function zvt_b1_run(tl : zvt_tiles, vr : zvt_vrf, vt : Vtype, mt : Mtype, cur_vl
+     let e = zvt_ete(tew);
+     var out : zvt_tiles = tl;
+     var fl : bits(5) = zeros();
+-    foreach (i from 0 to (e - 1)) {
+-      foreach (j from 0 to (e - 1)) {
++    foreach (i from 0 to (sizeof(te) - 1)) if i < e then {
++      foreach (j from 0 to (sizeof(te) - 1)) if j < e then {
+         if i < m & j < n then {
+           let (y, f) = zvt_kernel(fa, fb, frm, zvt_tile_read(tl, tew, mtd, i, j),
+                                   vr, km, vs2, vs1, kk, i, j);
+@@ -543,8 +563,8 @@ function zvt_vtzero(tl : zvt_tiles, vt : Vtype, mt : Mtype, cur_vl : int, mtd :
+   let n = zvt_dim_tn(cur_vl, tew);
+   let e = zvt_ete(tew);
+   var out : zvt_tiles = tl;
+-  foreach (i from 0 to (e - 1)) {
+-    foreach (j from 0 to (e - 1)) {
++  foreach (i from 0 to (sizeof(te) - 1)) if i < e then {
++    foreach (j from 0 to (sizeof(te) - 1)) if j < e then {
+       if i < m & j < n then out = zvt_tile_write(out, tew, mtd, i, j, zeros())
+       else if zvt_tail_ones() then out = zvt_tile_write(out, tew, mtd, i, j, ones())
+     }
+@@ -604,7 +624,7 @@ function zvt_vreg_write(vr : zvt_vrf, w : int, v : int, i : int, x : bits(64)) -
+   let off = zvt_vreg_off(w, v, i);
+   let r = zvt_div(off, vb);
+   assert(0 <= r & r < 32, "zvt_vreg_write: register out of range");
+-  [vr with r = zvt_insert(vr[r], 8 * zvt_mod(off, vb), w, x)]
++  [vr with r = zvt_insert_vreg(vr[r], 8 * zvt_mod(off, vb), w, x)]
+ }
+ 
+ // The tile tail of a subset: elements max(vstart, body_end) .. ETE - 1
+@@ -615,7 +635,7 @@ function zvt_subset_tail(tl : zvt_tiles, tew : int, tss : xlenbits, cur_vl : int
+   let t = zvt_tss_eff_tile(tew, tss);
+   var out : zvt_tiles = tl;
+   if zvt_tail_ones() then {
+-    foreach (j from max(vst, zvt_body_end(cur_vl, tew)) to (zvt_ete(tew) - 1)) {
++    foreach (j from 0 to (sizeof(te) - 1)) if max(vst, zvt_body_end(cur_vl, tew)) <= j & j < zvt_ete(tew) then {
+       let (r, c) = zvt_tss_elem(tss, j);
+       out = zvt_tile_write(out, tew, t, r, c, ones());
+     }
+@@ -631,7 +651,7 @@ function zvt_vtmv_v_t(tl : zvt_tiles, vr : zvt_vrf, vt : Vtype, cur_vl : int, vs
+   let t = zvt_tss_eff_tile(tew, tss);
+   var out : zvt_vrf = vr;
+   if vst < cur_vl then {
+-    foreach (j from vst to (zvt_body_end(cur_vl, tew) - 1)) {
++    foreach (j from 0 to (sizeof(te) - 1)) if vst <= j & j < zvt_body_end(cur_vl, tew) then {
+       let (r, c) = zvt_tss_elem(tss, j);
+       out = zvt_vreg_write(out, tew, vd, j, zvt_tile_read(tl, tew, t, r, c));
+     }
+@@ -649,7 +669,7 @@ function zvt_vtmv_t_v(tl : zvt_tiles, vr : zvt_vrf, vt : Vtype, cur_vl : int, vs
+   if cur_vl <= vst then tl
+   else {
+     var out : zvt_tiles = tl;
+-    foreach (j from vst to (zvt_body_end(cur_vl, tew) - 1)) {
++    foreach (j from 0 to (sizeof(te) - 1)) if vst <= j & j < zvt_body_end(cur_vl, tew) then {
+       let (r, c) = zvt_tss_elem(tss, j);
+       out = zvt_tile_write(out, tew, t, r, c, zvt_vreg_read(vr, tew, vs2, j));
+     };
+diff --git a/model/extensions/Zvt/zvt_insts.sail b/model/extensions/Zvt/zvt_insts.sail
+index 2ca668f..88f2c58 100644
+--- a/model/extensions/Zvt/zvt_insts.sail
++++ b/model/extensions/Zvt/zvt_insts.sail
+@@ -37,7 +37,9 @@ function zvt_read_tiles() -> zvt_tiles = {
+ // which is correct: a changed tile implies a tile byte was written.
+ function zvt_write_tiles(old : zvt_tiles, new : zvt_tiles) -> unit =
+   foreach (p from 0 to 15) {
+-    if new[p] != old[p] then write_tile_reg(p, new[p])
++    // not(==) rather than !=: neq_bits is a Sail function generic in the
++    // width, so SV generation would pass the tiles as runtime-width values.
++    if not_bool(new[p] == old[p]) then write_tile_reg(p, new[p])
+   }
+ 
+ // The vector register file as a value: element r is vr.
+@@ -270,7 +272,7 @@ function clause execute ZVT_VTLE(eewb, rs2, rs1) = {
+   };
+   var out : zvt_tiles = tl;
+   var wrote : bool = false;
+-  foreach (j from vst to (zvt_body_end(cur_vl, eew) - 1)) {
++  foreach (j from 0 to (sizeof(te) - 1)) if vst <= j & j < zvt_body_end(cur_vl, eew) then {
+     set_vstart(to_bits_truncate(j));
+     match vmem_read(rs1, to_bits_truncate(xlen, j * w), w, Load(Vector), false, false, false) {
+       Ok(x)  => {
+@@ -313,7 +315,7 @@ function clause execute ZVT_VTSE(eewb, rs2, rs1) = {
+   if cur_vl <= vst then { zvt_finish(false); return RETIRE_SUCCESS };
+   if zvt_misaligned(base, eew) then return zvt_misaligned_trap(base, eew, vst, false);
+   let tl = zvt_read_tiles();
+-  foreach (j from vst to (zvt_body_end(cur_vl, eew) - 1)) {
++  foreach (j from 0 to (sizeof(te) - 1)) if vst <= j & j < zvt_body_end(cur_vl, eew) then {
+     set_vstart(to_bits_truncate(j));
+     let data = zvt_store_elem(tl, eew, tss, j);
+     match vmem_write(rs1, to_bits_truncate(xlen, j * w), w, data[(8 * w - 1) .. 0], Store(Vector), false, false, false) {
+diff --git a/model/extensions/bfloat16/zvfbfmin_insts.sail b/model/extensions/bfloat16/zvfbfmin_insts.sail
+index d37c8e9..86010bd 100644
+--- a/model/extensions/bfloat16/zvfbfmin_insts.sail
++++ b/model/extensions/bfloat16/zvfbfmin_insts.sail
+@@ -38,13 +38,13 @@ function clause execute (VFNCVTBF16_F_F_W(vm, vs2, vd)) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vs2_val : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let (fflags, elem) = riscv_f32ToBF16(rm_3b, vs2_val[i]);
+       accrue_fflags(fflags);
+@@ -90,13 +90,13 @@ function clause execute (VFWCVTBF16_F_F_V(vm, vs2, vd)) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = bf16_to_f32_set_flags(vs2_val[i]);
+     }
+diff --git a/model/extensions/bfloat16/zvfbfwma_insts.sail b/model/extensions/bfloat16/zvfbfwma_insts.sail
+index 8395b85..47a9f8e 100644
+--- a/model/extensions/bfloat16/zvfbfwma_insts.sail
++++ b/model/extensions/bfloat16/zvfbfwma_insts.sail
+@@ -43,14 +43,14 @@ function clause execute VFWMACCBF16_VV(vm, vs2, vs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = fp_muladd(rm_3b, bf16_to_f32_set_flags(vs2_val[i]), bf16_to_f32_set_flags(vs1_val[i]), vd_val[i]);
+     }
+@@ -97,15 +97,15 @@ function clause execute VFWMACCBF16_VF(vm, vs2, rs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val  : bits('n)             = read_vmask(num_elem, vm, zvreg);
+-  let vd_val  : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+   let rs1_val = bf16_to_f32_set_flags(F_BF16(rs1));
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = fp_muladd(rm_3b, bf16_to_f32_set_flags(vs2_val[i]), rs1_val, vd_val[i]);
+     }
+diff --git a/model/extensions/vector_crypto/zvbb_insts.sail b/model/extensions/vector_crypto/zvbb_insts.sail
+index 70c3d59..f1eb0fe 100644
+--- a/model/extensions/vector_crypto/zvbb_insts.sail
++++ b/model/extensions/vector_crypto/zvbb_insts.sail
+@@ -37,14 +37,14 @@ function clause execute VANDN_VV(vm, vs1, vs2, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n) = read_vmask(num_elem, vm, zvreg);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then
+       result[i] = ~(vs1_val[i]) & vs2_val[i];
+   };
+@@ -80,10 +80,10 @@ function clause execute VANDN_VX(vm, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n) = read_vmask(num_elem, vm, zvreg);
+   let rs1_val : bits('m) = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+   foreach (i from 0 to (num_elem- 1)) {
+@@ -121,13 +121,13 @@ function clause execute VBREV_V(vm, vs2, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n) = read_vmask(num_elem, vm, zvreg);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       var output : bits('m) = zeros();
+       foreach (j from 0 to (SEW - 1))
+@@ -166,13 +166,13 @@ function clause execute VBREV8_V(vm, vs2, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n) = read_vmask(num_elem, vm, zvreg);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = brev8(vs2_val[i]);
+     };
+@@ -208,13 +208,13 @@ function clause execute VREV8_V(vm, vs2, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n) = read_vmask(num_elem, vm, zvreg);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       result[i] = rev8(vs2_val[i]);
+     };
+@@ -250,13 +250,13 @@ function clause execute VCLZ_V(vm, vs2, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n) = read_vmask(num_elem, vm, zvreg);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let clz = count_leading_zeros(vs2_val[i]);
+       result[i] = to_bits(clz);
+@@ -293,13 +293,13 @@ function clause execute VCTZ_V(vm, vs2, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n) = read_vmask(num_elem, vm, zvreg);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let ctz = count_trailing_zeros(vs2_val[i]);
+       result[i] = to_bits(ctz);
+@@ -336,13 +336,13 @@ function clause execute VCPOP_V(vm, vs2, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n) = read_vmask(num_elem, vm, zvreg);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       foreach (j from 0 to (SEW - 1)) {
+         if vs2_val[i][j] == 0b1 then {
+@@ -385,14 +385,14 @@ function clause execute VROL_VV(vm, vs1, vs2, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n) = read_vmask(num_elem, vm, zvreg);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then
+       result[i] = vs2_val[i] <<< vs1_val[i][SEW_pow - 1 .. 0];
+   };
+@@ -429,13 +429,13 @@ function clause execute VROL_VX(vm, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n) = read_vmask(num_elem, vm, zvreg);
+   let rs1_val : bits('m) = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then
+       result[i] = vs2_val[i] <<< rs1_val[SEW_pow - 1 .. 0];
+   };
+@@ -473,14 +473,14 @@ function clause execute VROR_VV(vm, vs1, vs2, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n) = read_vmask(num_elem, vm, zvreg);
+-  let vs1_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then
+       result[i] = vs2_val[i] >>> vs1_val[i][SEW_pow - 1 .. 0];
+   };
+@@ -517,13 +517,13 @@ function clause execute VROR_VX(vm, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n) = read_vmask(num_elem, vm, zvreg);
+   let rs1_val : bits('m) = get_scalar(rs1, SEW);
+-  let vs2_val : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then
+       result[i] = vs2_val[i] >>> rs1_val[SEW_pow - 1 .. 0];
+   };
+@@ -560,13 +560,13 @@ function clause execute VROR_VI(vm, vs2, uimm, vd) = {
+ 
+   let vm_val   : bits('n) = read_vmask(num_elem, vm, zvreg);
+   let uimm_val : bits('m) = zero_extend(uimm);
+-  let vs2_val  : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val   : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
++  let vs2_val  : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val   : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vd);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result(num_elem, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then
+       result[i] = vs2_val[i] >>> uimm_val[SEW_pow - 1 .. 0];
+   };
+@@ -608,15 +608,15 @@ function clause execute VWSLL_VV(vm, vs2, vs1, vd) = {
+   let 'o = SEW_widen;
+ 
+   let vm_val      : bits('n) = read_vmask(num_elem, vm, zvreg);
+-  let vs1_val_vec : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
+-  let vs2_val_vec : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val      : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vs1_val_vec : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs1);
++  let vs2_val_vec : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val      : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+ 
+   let SEW_widen_bits = to_bits_unsafe(SEW_widen, 'o);
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let vs1_val : bits('o) = zero_extend(vs1_val_vec[i]);
+       let vs2_val : bits('o) = zero_extend(vs2_val_vec[i]);
+@@ -660,14 +660,14 @@ function clause execute VWSLL_VX(vm, vs2, rs1, vd) = {
+ 
+   let vm_val      : bits('n) = read_vmask(num_elem, vm, zvreg);
+   let rs1_val     : bits('o) = zero_extend(get_scalar(rs1, SEW));
+-  let vs2_val_vec : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val      : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vs2_val_vec : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val      : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+ 
+   let SEW_widen_bits = to_bits_unsafe(SEW_widen, 'o);
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+       let vs2_val : bits('o) = zero_extend(vs2_val_vec[i]);
+       result[i] = vs2_val << (rs1_val & zero_extend(SEW_widen_bits - 1));
+@@ -710,14 +710,14 @@ function clause execute VWSLL_VI(vm, vs2, uimm, vd) = {
+ 
+   let vm_val      : bits('n) = read_vmask(num_elem, vm, zvreg);
+   let uimm_val    : bits('o) = zero_extend(uimm);
+-  let vs2_val_vec : vector('n, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
+-  let vd_val      : vector('n, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
++  let vs2_val_vec : vector(vlen, bits('m)) = read_vreg(num_elem, SEW, LMUL_pow, vs2);
++  let vd_val      : vector(vlen, bits('o)) = read_vreg(num_elem, SEW_widen, LMUL_pow_widen, vd);
+ 
+   let SEW_widen_bits = to_bits_unsafe(SEW_widen, 'o);
+-  let (initial_result, mask) : (vector('n, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('o)), bits('n)) = init_masked_result(num_elem, SEW_widen, LMUL_pow_widen, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to (num_elem - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < num_elem then {
+     if mask[i] == 0b1 then {
+         let vs2_val : bits('o) = zero_extend(vs2_val_vec[i]);
+         result[i] = vs2_val << (uimm_val & zero_extend(SEW_widen_bits - 1));
+diff --git a/model/extensions/vector_crypto/zvbc_insts.sail b/model/extensions/vector_crypto/zvbc_insts.sail
+index e37d5e3..47c94aa 100644
+--- a/model/extensions/vector_crypto/zvbc_insts.sail
++++ b/model/extensions/vector_crypto/zvbc_insts.sail
+@@ -36,14 +36,14 @@ function clause execute VCLMUL_VV(vm, vs2, vs1, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n) = read_vmask('n, vm, zvreg);
+-  let vd_val  : vector('n, bits('m)) = read_vreg('n, SEW, LMUL_pow, vd);
+-  let vs1_val : vector('n, bits('m)) = read_vreg('n, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg('n, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg('n, SEW, LMUL_pow, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg('n, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg('n, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result('n, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result('n, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to ('n - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < 'n then {
+     if mask[i] == 0b1 then {
+       let prod  = carryless_mul(vs1_val[i], vs2_val[i]);
+       result[i] = prod['m - 1 .. 0];
+@@ -81,13 +81,13 @@ function clause execute VCLMUL_VX(vm, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n) = read_vmask('n, vm, zvreg);
+   let rs1_val : bits('m) = get_scalar(rs1, SEW);
+-  let vd_val  : vector('n, bits('m)) = read_vreg('n, SEW, LMUL_pow, vd);
+-  let vs2_val : vector('n, bits('m)) = read_vreg('n, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg('n, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg('n, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result('n, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result('n, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to ('n - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < 'n then {
+     if mask[i] == 0b1 then {
+       let prod  = carryless_mul(rs1_val, vs2_val[i]);
+       result[i] = prod['m - 1 .. 0];
+@@ -126,14 +126,14 @@ function clause execute VCLMULH_VV(vm, vs2, vs1, vd) = {
+   let 'm = SEW;
+ 
+   let vm_val  : bits('n) = read_vmask('n, vm, zvreg);
+-  let vd_val  : vector('n, bits('m)) = read_vreg('n, SEW, LMUL_pow, vd);
+-  let vs1_val : vector('n, bits('m)) = read_vreg('n, SEW, LMUL_pow, vs1);
+-  let vs2_val : vector('n, bits('m)) = read_vreg('n, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg('n, SEW, LMUL_pow, vd);
++  let vs1_val : vector(vlen, bits('m)) = read_vreg('n, SEW, LMUL_pow, vs1);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg('n, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result('n, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result('n, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to ('n - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < 'n then {
+     if mask[i] == 0b1 then {
+       let prod  = carryless_mul(vs1_val[i], vs2_val[i]);
+       result[i] = prod[2 * SEW - 1 .. SEW];
+@@ -171,13 +171,13 @@ function clause execute VCLMULH_VX(vm, vs2, rs1, vd) = {
+ 
+   let vm_val  : bits('n) = read_vmask('n, vm, zvreg);
+   let rs1_val : bits('m) = get_scalar(rs1, SEW);
+-  let vd_val  : vector('n, bits('m)) = read_vreg('n, SEW, LMUL_pow, vd);
+-  let vs2_val : vector('n, bits('m)) = read_vreg('n, SEW, LMUL_pow, vs2);
++  let vd_val  : vector(vlen, bits('m)) = read_vreg('n, SEW, LMUL_pow, vd);
++  let vs2_val : vector(vlen, bits('m)) = read_vreg('n, SEW, LMUL_pow, vs2);
+ 
+-  let (initial_result, mask) : (vector('n, bits('m)), bits('n)) = init_masked_result('n, SEW, LMUL_pow, vd_val, vm_val);
++  let (initial_result, mask) : (vector(vlen, bits('m)), bits('n)) = init_masked_result('n, SEW, LMUL_pow, vd_val, vm_val);
+   var result = initial_result;
+ 
+-  foreach (i from 0 to ('n - 1)) {
++  foreach (i from 0 to (sizeof(vlen) - 1)) if i < 'n then {
+     if mask[i] == 0b1 then {
+       let prod  = carryless_mul(rs1_val, vs2_val[i]);
+       result[i] = prod[2 * SEW - 1 .. SEW];
+diff --git a/model/sys/mem.sail b/model/sys/mem.sail
+index 0eef683..74ca50a 100644
+--- a/model/sys/mem.sail
++++ b/model/sys/mem.sail
+@@ -284,7 +284,11 @@ private function checked_mem_read forall 'n, 0 < 'n <= max_mem_access . (
+ 
+   let rk = read_kind_of_flags(aq, rl, res);
+ 
+-  repeat {
++  // The SystemVerilog backend only unrolls foreach loops.  A split access has
++  // N <= width parts, and no access in this configuration (RV32F scalars,
++  // ELEN = 32 vector elements) is wider than 8 bytes.
++  assert(N <= 8, "split access with more than 8 parts");
++  foreach (k from 0 to 7) if not(finished) then {
+     let offset = i;
+     let paddr = Physaddr(paddr_bits + (offset * split_width));
+ 
+@@ -314,7 +318,7 @@ private function checked_mem_read forall 'n, 0 < 'n <= max_mem_access . (
+     } else {
+       i = offset + step
+     }
+-  } until finished;
++  };
+ 
+   // See above: metadata is not handled.
+   Ok((data, default_meta))
+@@ -382,7 +386,11 @@ function mem_write_ea(paddr, width, priv, access, pbmt, aq, rl, con) = {
+ 
+   let wk = write_kind_of_flags(aq, rl, con);
+ 
+-  repeat {
++  // The SystemVerilog backend only unrolls foreach loops.  A split access has
++  // N <= width parts, and no access in this configuration (RV32F scalars,
++  // ELEN = 32 vector elements) is wider than 8 bytes.
++  assert(N <= 8, "split access with more than 8 parts");
++  foreach (k from 0 to 7) if not(finished) then {
+     let offset = i;
+     let paddr = Physaddr(paddr_bits + (offset * split_width));
+ 
+@@ -401,7 +409,7 @@ function mem_write_ea(paddr, width, priv, access, pbmt, aq, rl, con) = {
+       i = offset + step
+     }
+ 
+-  } until finished;
++  };
+ 
+   Ok(())
+ }
+@@ -443,7 +451,11 @@ function checked_mem_write forall 'n, 0 < 'n <= max_mem_access . (
+ 
+   let wk = write_kind_of_flags(aq, rl, con);
+ 
+-  repeat {
++  // The SystemVerilog backend only unrolls foreach loops.  A split access has
++  // N <= width parts, and no access in this configuration (RV32F scalars,
++  // ELEN = 32 vector elements) is wider than 8 bytes.
++  assert(N <= 8, "split access with more than 8 parts");
++  foreach (k from 0 to 7) if not(finished) then {
+     let offset = i;
+     let paddr = Physaddr(paddr_bits + (offset * split_width));
+ 
+@@ -473,7 +485,7 @@ function checked_mem_write forall 'n, 0 < 'n <= max_mem_access . (
+     } else {
+       i = offset + step
+     }
+-  } until finished;
++  };
+ 
+   Ok(write_success)
+ }
+diff --git a/model/sys/vmem.sail b/model/sys/vmem.sail
+index 88bd228..987d814 100644
+--- a/model/sys/vmem.sail
++++ b/model/sys/vmem.sail
+@@ -553,9 +553,11 @@ private function translate_vs_stage(
+                       then (VS_Stage, vsatp_mode())
+                       else (S_Stage, satp_mode(p));
+   if mode == Bare then return Ok(zero_extend(bits_of(vaddr)), PBMT_PMA, init_ext_ptw);
+-  let sv_width = satp_mode_width(mode);
+-  assert(sv_width <= xlen);
+-  translate_stage(sv_width, bits_of(vaddr), access, p, stage)
++  // RvvCore refinement proof: the configuration has no Supervisor mode, so
++  // translation is always Bare.  Not calling translate_stage breaks the
++  // translate_stage/pt_walk/translate_g_stage recursion, which the
++  // SystemVerilog backend otherwise inlines without bound.
++  internal_error(__FILE__, __LINE__, "address translation is not supported in this configuration")
+ }
+ 
+ // Wrapper for G-stage translation (takes physaddr).
+@@ -566,9 +568,9 @@ function translate_g_stage(
+ ) -> TR_Result(gpabits, PTW_Error) = {
+   let mode = hgatp_mode();
+   if mode == HBare then return Ok(gpa, PBMT_PMA, init_ext_ptw);
+-  let sv_width = hgatp_mode_width(mode);
+-  assert(sv_width <= gpalen);
+-  translate_stage(sv_width, gpa, access, User, G_Stage)
++  // See translate_vs_stage: there is no hypervisor, so G-stage translation
++  // is always Bare.
++  internal_error(__FILE__, __LINE__, "G-stage translation is not supported in this configuration")
+ }
+ 
+ // This option tells Sail to unroll the multi-stage translation for theorem prover
